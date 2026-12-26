@@ -1005,6 +1005,148 @@ private slots:
         QVERIFY(book->pageLinks(1).isEmpty());
     }
 
+    void photographsKeepTheirColorsInTheTheme() {
+        // A page of words, a colored line, a flat panel with words on it, and
+        // a photograph: only that is a picture.
+        QImage page(900, 1200, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        {
+            QPainter painter(&page);
+            QFont font("Noto Serif");
+            font.setPixelSize(16);
+            painter.setFont(font);
+            painter.setPen(Qt::black);
+            for (int y = 60; y < 500; y += 22)
+                painter.drawText(60, y, "The quick brown fox jumps over the lazy dog, and then does it all again in the rain.");
+            painter.fillRect(60, 900, 700, 6, QColor("#0000ff"));
+            painter.fillRect(60, 940, 700, 200, QColor("#d0e0ff"));
+            painter.drawText(90, 1000, "Words on a panel");
+        }
+        for (int y = 540; y < 840; ++y)
+            for (int x = 200; x < 700; ++x)
+                page.setPixel(x, y, qRgb((x - 200) / 2, (y - 540) * 5 / 6, 128 + 60 * ((x / 25 + y / 25) % 2)));
+        const QList<QRectF> pictures = Book::findPictures(page);
+        QCOMPARE(pictures.size(), 1);
+        QVERIFY(std::abs(pictures[0].left() * 900 - 200) < 4 && std::abs(pictures[0].right() * 900 - 700) < 4);
+        QVERIFY(std::abs(pictures[0].top() * 1200 - 540) < 4 && std::abs(pictures[0].bottom() * 1200 - 840) < 4);
+        const QImage dark = Book::themed(page, QColor("#101418"), QColor("#e0e0e0"), pictures);
+        QCOMPARE(dark.pixelColor(5, 5), QColor("#101418"));
+        QCOMPARE(dark.pixel(450, 700), page.pixel(450, 700));
+        // The line stays blue, and the panel is dark for its words to read on.
+        const QColor line = dark.pixelColor(400, 902), panel = dark.pixelColor(700, 1100);
+        QVERIFY(line.blue() > line.red() + 30);
+        QVERIFY(panel.lightness() < 90);
+
+        // So does a photograph dark all over, but not a black panel with words.
+        QImage night = page;
+        for (int y = 540; y < 840; ++y)
+            for (int x = 200; x < 700; ++x) {
+                const int shade = 4 + (x - 200) / 16 + (x * 7 + y * 13) % 9;
+                night.setPixel(x, y, qRgb(shade, shade, shade + 4));
+            }
+        QCOMPARE(Book::findPictures(night).size(), 1);
+        {
+            QPainter painter(&night);
+            QFont font("Noto Serif");
+            font.setPixelSize(16);
+            painter.setFont(font);
+            painter.fillRect(200, 540, 500, 300, Qt::black);
+            painter.setPen(Qt::white);
+            for (int y = 570; y < 830; y += 22)
+                painter.drawText(215, y, "White words on a black panel, line after line of them.");
+        }
+        QCOMPARE(Book::findPictures(night).size(), 0);
+
+        // A scan is all one picture to its file, but it's paper with words on it.
+        QImage scan = page.copy(0, 0, 900, 530).scaled(900, 1200);
+        for (int y = 0; y < scan.height(); ++y)
+            for (int x = 0; x < scan.width(); ++x)
+                scan.setPixel(x, y, qRgb(qRed(scan.pixel(x, y)) * 200 / 255, qGreen(scan.pixel(x, y)) * 195 / 255,
+                                         qBlue(scan.pixel(x, y)) * 180 / 255));
+        QCOMPARE(Book::findPictures(scan).size(), 0);
+        QVERIFY(Book::themed(scan, QColor("#101418"), QColor("#e0e0e0"), {}).pixelColor(5, 5).lightness() < 110);
+
+        // And in a PDF, drawn small or large.
+        QTemporaryDir dir;
+        const QString path = dir.filePath("photo.pdf");
+        {
+            QPdfWriter writer(path);
+            writer.setPageSize(QPageSize(QPageSize::A4));
+            QPainter painter(&writer);
+            painter.drawImage(QRect(writer.width() / 4, writer.height() / 3, writer.width() / 2, writer.height() / 4),
+                              page.copy(200, 540, 500, 300));
+        }
+        Book::Error error;
+        const auto book = Book::load(path, 1, &error);
+        QVERIFY(book);
+        for (const QSize &size : {QSize(300, 424), QSize(1000, 1414)}) {
+            const QImage plain = book->renderPage(0, size);
+            const QImage themed = book->renderPage(0, size, QColor("#101418"), QColor("#e0e0e0"));
+            QCOMPARE(themed.pixelColor(3, 3), QColor("#101418"));
+            const QPoint middle(plain.width() / 2, plain.height() * 0.46);
+            QCOMPARE(themed.pixel(middle), plain.pixel(middle));
+        }
+    }
+
+    void backendKeepsTheThemeForPdfsAndComicsApart() {
+        QTemporaryDir state, files;
+        FakePicker picker;
+        const QString comic = files.filePath("comic.cbz"), pdf = files.filePath("paper.pdf");
+        {
+            QImage image(200, 300, QImage::Format_RGB32);
+            image.fill(Qt::white);
+            QBuffer png;
+            png.open(QIODevice::WriteOnly);
+            image.save(&png, "PNG");
+            archive *zip = archive_write_new();
+            archive_write_set_format_zip(zip);
+            archive_write_open_filename(zip, comic.toUtf8());
+            archive_entry *entry = archive_entry_new();
+            archive_entry_set_pathname(entry, "1.png");
+            archive_entry_set_size(entry, png.data().size());
+            archive_entry_set_filetype(entry, AE_IFREG);
+            archive_entry_set_perm(entry, 0644);
+            archive_write_header(zip, entry);
+            archive_write_data(zip, png.data().constData(), size_t(png.data().size()));
+            archive_entry_free(entry);
+            archive_write_close(zip);
+            archive_write_free(zip);
+            QPdfWriter writer(pdf);
+            QPainter painter(&writer);
+            painter.drawText(500, 500, "Paper");
+        }
+        {
+            Backend backend(state.path(), &picker);
+            backend.openFile(pdf);
+            QTRY_COMPARE(backend.kind(), QString("pdf"));
+            backend.setTintPages(true);
+            QSignalSpy changed(&backend, &Backend::tintChanged);
+            backend.openFile(comic);
+            QTRY_COMPARE(backend.kind(), QString("comic"));
+            QVERIFY(changed.count() > 0);
+            QVERIFY(!backend.tintPages());
+            backend.save();
+        }
+        Backend again(state.path(), &picker);
+        again.openFile(pdf);
+        QTRY_COMPARE(again.kind(), QString("pdf"));
+        QVERIFY(again.tintPages());
+        // A library from before they were kept apart had one choice for both.
+        again.save();
+        QFile file(state.filePath("library.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QCOMPARE(saved.value("tintComics"), QJsonValue(false));
+        saved.remove("tintComics");
+        QTemporaryDir older;
+        QVERIFY(write(older.filePath("library.json"), QJsonDocument(saved).toJson()));
+        Backend before(older.path(), &picker);
+        before.openFile(comic);
+        QTRY_COMPARE(before.kind(), QString("comic"));
+        QVERIFY(before.tintPages());
+    }
+
     void pdfSearchWhileTurningPages() {
         QTemporaryDir files;
         Book::Error error;
@@ -6067,7 +6209,12 @@ private slots:
         QCOMPARE(where->property("place").toString(), QString("Page 2 of 3"));
         QTest::keyClick(window, Qt::Key_I);
         QVERIFY(backend.tintPages());
-        QTest::keyClick(window, Qt::Key_I);
+        QCOMPARE(where->property("text").toString(), QString("Pages in the theme's colors"));
+        // The disc in the footer does the same.
+        auto *disc = item(window->contentItem(), "tintButton");
+        QVERIFY(disc && disc->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, {}, disc->mapToScene(QPointF(disc->width() / 2, disc->height() / 2)).toPoint());
+        QVERIFY(!backend.tintPages());
         // D shows two pages side by side, and turns two at a time.
         QTest::keyClick(window, Qt::Key_D);
         QVERIFY(backend.spread());
