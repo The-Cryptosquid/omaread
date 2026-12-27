@@ -225,6 +225,8 @@ ApplicationWindow {
         return Number(n).toLocaleString(Qt.locale(), 'f', 0)
     }
     function percent(p) { return qsTr("%1%").arg(number(Math.round(p * 100))) }
+    // On whole pixels of the screen, where a page is shown just as it was drawn.
+    function onPixel(length) { return Math.round(Math.round(length) * win.devicePixelRatio) / win.devicePixelRatio }
     // A page's width over its height: the whole page's, or, with the margins
     // trimmed, its content's. Panel view always works on whole pages.
     function fullAspect(page) { return backend.aspects[page] || 0.7071 }
@@ -1034,6 +1036,7 @@ ApplicationWindow {
     property int turnDirection: 1
     property real turnProgress: 0
     property var pendingTurn: null
+    property int newSheets: 0
     readonly property bool turning: turnKind !== "" || pendingTurn !== null
 
     function transitionName(kind) {
@@ -1072,7 +1075,11 @@ ApplicationWindow {
         turnDirection = waiting.direction
         turnProgress = 0
         turnKind = waiting.kind
+        const left = backend.section
         waiting.action()
+        // The page left would move in again in place of the next one until that is drawn.
+        if (backend.section !== left)
+            ++newSheets
         turnAnimation.restart()
     }
     // A flipping page turns about the left of the text, not the window's
@@ -2820,17 +2827,22 @@ ApplicationWindow {
                                 // A manga's spread starts on the right.
                                 layoutDirection: win.bookRightToLeft ? Qt.RightToLeft : Qt.LeftToRight
                                 visible: backend.paged
-                                x: Math.max(margin, (view.width - width) / 2)
+                                x: win.onPixel(Math.max(margin, (view.width - width) / 2))
                                 // A page shorter than the window, as a wide one is, sits in its middle.
-                                y: Math.max(margin, (view.height - height) / 2)
+                                y: win.onPixel(Math.max(margin, (view.height - height) / 2))
                                 spacing: 8
 
                                 Repeater {
                                     id: sheets
-                                    model: win.shownPages
+                                    // Not the pages themselves, so a sheet outlives a turn and keeps the last page
+                                    // until the next is drawn. Always two, as a new count would make them anew.
+                                    // A turn that plays does start on new sheets.
+                                    model: backend.paged ? [win.newSheets, win.newSheets] : []
                                     delegate: BookPage {
                                         id: pageSheet
-                                        required property int modelData
+                                        required property int index
+                                        readonly property int modelData: win.shownPages[index] ?? -1
+                                        visible: modelData >= 0
                                         page: modelData
                                         tint: win.tint
                                         crop: win.crop(modelData)
@@ -2839,8 +2851,8 @@ ApplicationWindow {
                                                    ? Qt.rect(win.panels[win.panelIndex].x, win.panels[win.panelIndex].y,
                                                              win.panels[win.panelIndex].width, win.panels[win.panelIndex].height)
                                                    : Qt.rect(0, 0, 0, 0)
-                                        width: Math.round(spreadRow.pageHeight * win.aspect(modelData))
-                                        height: Math.round(spreadRow.pageHeight)
+                                        width: win.onPixel(spreadRow.pageHeight * win.aspect(modelData))
+                                        height: win.onPixel(spreadRow.pageHeight)
                                         highlightColors: win.highlightInks
                                         onSelectionMade: area => win.showPageSelectionBar(pageSheet, area, -1)
                                         onHighlightClicked: index => {
@@ -3030,7 +3042,7 @@ ApplicationWindow {
                          : win.turnKind === "slide" ? -win.turnSide * width * win.turnProgress
                          : win.turnKind === "cover" && win.turnDirection < 0 ? -win.turnSide * width * win.turnProgress : 0
                         z: stage.front ? 0 : 1
-                        textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+                        textureSize: Qt.size(Math.ceil(width * win.devicePixelRatio), Math.ceil(height * win.devicePixelRatio))
                         opacity: win.turnKind === "fade" ? Math.max(0, 1 - win.turnProgress / 0.6) : 1
 
                         // A page sliding over another casts a narrow shadow just
@@ -3104,7 +3116,7 @@ ApplicationWindow {
                         height: turnArea.height
                         x: side > 0 ? win.turnSpine : win.turnSpine - width
                         sourceRect: Qt.rect(x, 0, width, height)
-                        textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+                        textureSize: Qt.size(Math.ceil(width * win.devicePixelRatio), Math.ceil(height * win.devicePixelRatio))
                     }
 
                     // Open at two, the page the turning one lands on, as it was
@@ -3186,19 +3198,21 @@ ApplicationWindow {
                     }
                 }
 
-                // The pages after these, drawn ahead so turning to them is instant.
+                // The pages around these, drawn once these are so turning to them is
+                // instant. Zoomed in, pages are large, so only the next.
                 Repeater {
-                    model: backend.paged ? win.shownPages.map(page => page + win.shownPages.length)
-                                                       .filter(page => page < backend.sectionCount) : []
+                    model: backend.paged && sheets.count > 0 && sheets.itemAt(0)?.drawn
+                           ? (win.zoom > 1 ? [1] : [-1, 2, 1]).reduce((all, turns) => all.concat(win.shownPages.map(page => page + turns * win.shownPages.length)), [])
+                                                              .filter(page => page >= 0 && page < backend.sectionCount) : []
                     delegate: Image {
+                        objectName: "pageAhead"
                         required property int modelData
                         visible: false
                         asynchronous: true
                         source: "image://omaread/page/" + backend.bookId + "/" + modelData + win.tint
-                        // The whole page, at the size the page shows it, as the page asks for it.
-                        sourceSize: Qt.size(Math.round(spreadRow.pageHeight / win.crop(modelData).height * win.fullAspect(modelData)
-                                                       * Screen.devicePixelRatio),
-                                            Math.round(spreadRow.pageHeight / win.crop(modelData).height * Screen.devicePixelRatio))
+                        // The whole page, rounded as the page itself is: a pixel off, and it would be drawn again.
+                        sourceSize: Qt.size(Math.round(win.onPixel(spreadRow.pageHeight * win.aspect(modelData)) / win.crop(modelData).width),
+                                            Math.round(win.onPixel(spreadRow.pageHeight) / win.crop(modelData).height))
                     }
                 }
 
