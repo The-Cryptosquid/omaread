@@ -3334,12 +3334,12 @@ ApplicationWindow {
                     }
                     // A PDF's or comic's pages in the theme's colors or their own: a
                     // disc half dark, filled in the accent while they are the theme's.
+                    // At the end of the line, where no change of words moves it.
                     Canvas {
                         id: tintButton
                         objectName: "tintButton"
                         visible: backend.paged
-                        anchors.right: whereLabel.left
-                        anchors.rightMargin: 14
+                        anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.round(win.uiSize * 0.95)
                         height: width
@@ -3378,7 +3378,8 @@ ApplicationWindow {
                     Label {
                         id: whereLabel
                         objectName: "where"
-                        anchors.right: parent.right
+                        anchors.right: tintButton.visible ? tintButton.left : parent.right
+                        anchors.rightMargin: tintButton.visible ? 14 : 0
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.min(implicitWidth, parent.width * 0.6)
                         horizontalAlignment: Text.AlignRight

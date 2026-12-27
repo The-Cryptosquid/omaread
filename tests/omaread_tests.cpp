@@ -1088,6 +1088,95 @@ private slots:
         }
     }
 
+    void photographsAreFoundOnAnyPaper() {
+        // Paper with words on it, lit as a function of the place.
+        const auto sheet = [](int width, int height, const std::function<double(int, int)> &light) {
+            QImage page(width, height, QImage::Format_RGB32);
+            page.fill(Qt::white);
+            {
+                QPainter painter(&page);
+                QFont font("Noto Serif");
+                font.setPixelSize(16);
+                painter.setFont(font);
+                for (int y = 60; y < height - 40; y += 22)
+                    painter.drawText(QRect(60, y - 16, width - 120, 22), Qt::AlignLeft | Qt::TextSingleLine,
+                                     "The quick brown fox jumps over the lazy dog, and then does it all again in the rain, and the snow.");
+            }
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x) {
+                    const int shade = int(qGray(page.pixel(x, y)) * light(x, y));
+                    page.setPixel(x, y, qRgb(shade, shade, shade));
+                }
+            return page;
+        };
+        // Soft shapes of many sizes, as a photograph has, between two shades.
+        const auto photograph = [](QImage &page, const QRect &at, int low, int high, bool round = false) {
+            const QPointF middle = QRectF(at).center();
+            for (int y = at.top(); y <= at.bottom(); ++y)
+                for (int x = at.left(); x <= at.right(); ++x) {
+                    if (round && std::hypot(x - middle.x(), y - middle.y()) > at.width() / 2.0)
+                        continue;
+                    const double wave = 0.5 + 0.25 * std::sin(x / 17.0 + std::sin(y / 23.0) * 2) + 0.25 * std::sin(y / 11.0 + x / 41.0);
+                    const int shade = int(low + (high - low) * wave);
+                    page.setPixel(x, y, qRgb(shade, shade, shade));
+                }
+        };
+        const auto covers = [](const QList<QRectF> &pictures, double x, double y) {
+            return std::any_of(pictures.begin(), pictures.end(), [&](const QRectF &r) { return r.contains(x, y); });
+        };
+        const auto isBox = [](const QList<QRectF> &pictures, const QImage &page, const QRect &box) {
+            return pictures.size() == 1 && std::abs(pictures[0].left() * page.width() - box.left()) < 6
+                && std::abs(pictures[0].right() * page.width() - box.right()) < 6
+                && std::abs(pictures[0].top() * page.height() - box.top()) < 6
+                && std::abs(pictures[0].bottom() * page.height() - box.bottom()) < 6;
+        };
+        const auto white = [](int, int) { return 1.0; };
+        const QRect box(200, 400, 500, 350);
+
+        // A page lit unevenly, dark toward the spine, is still paper.
+        const auto spine = [](int x, int) { return (130 + 95 * std::min(1.0, x / 600.0)) / 255; };
+        QImage page = sheet(900, 1200, spine);
+        QVERIFY(Book::findPictures(page).isEmpty());
+        // And a photograph on it is found.
+        photograph(page, box, 10, 150);
+        QVERIFY(isBox(Book::findPictures(page), page, box));
+        // On evenly grey paper.
+        page = sheet(900, 1200, [](int, int) { return 200 / 255.0; });
+        photograph(page, box, 10, 240);
+        QVERIFY(isBox(Book::findPictures(page), page, box));
+        // Across the top of a grey page, to its edges.
+        page = sheet(900, 1200, [](int, int) { return 200 / 255.0; });
+        photograph(page, QRect(0, 0, 900, 600), 10, 240);
+        QVERIFY(isBox(Book::findPictures(page), page, QRect(0, 0, 900, 600)));
+        // A bright one, as of snow.
+        page = sheet(900, 1200, white);
+        photograph(page, box, 150, 230);
+        QVERIFY(isBox(Book::findPictures(page), page, box));
+        // One the size of the page is kept whole.
+        photograph(page, page.rect(), 20, 230);
+        QVERIFY(isBox(Book::findPictures(page), page, page.rect()));
+        // On a very long page, and one as small as an author's portrait.
+        page = sheet(900, 9000, white);
+        photograph(page, QRect(180, 4000, 540, 216), 10, 220);
+        QVERIFY(isBox(Book::findPictures(page), page, QRect(180, 4000, 540, 216)));
+        page = sheet(900, 1200, white);
+        photograph(page, QRect(100, 400, 64, 80), 10, 220);
+        QVERIFY(isBox(Book::findPictures(page), page, QRect(100, 400, 64, 80)));
+        // A round one leaves its corners to the page.
+        page = QImage(900, 1200, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        photograph(page, QRect(300, 400, 300, 300), 10, 220, true);
+        const QList<QRectF> round = Book::findPictures(page);
+        QVERIFY(covers(round, 450 / 900.0, 550 / 1200.0) && covers(round, 310 / 900.0, 550 / 1200.0));
+        QVERIFY(!covers(round, 310 / 900.0, 410 / 1200.0) && !covers(round, 590 / 900.0, 690 / 1200.0));
+        const QImage dark = Book::themed(page, QColor("#101418"), QColor("#e0e0e0"), round);
+        int bright = 0;
+        for (int y = 390; y < 710; ++y)
+            for (int x = 290; x < 610; ++x)
+                bright += qGray(dark.pixel(x, y)) > 235;
+        QVERIFY(bright < 30);
+    }
+
     void backendKeepsTheThemeForPdfsAndComicsApart() {
         QTemporaryDir state, files;
         FakePicker picker;
@@ -6213,6 +6302,10 @@ private slots:
         // The disc in the footer does the same.
         auto *disc = item(window->contentItem(), "tintButton");
         QVERIFY(disc && disc->isVisible());
+        // It stays put under the pointer while the footer says so.
+        const QPointF discAt = disc->mapToScene(QPointF());
+        QTRY_COMPARE_WITH_TIMEOUT(where->property("text").toString(), QString("Page 2 of 3"), 8000);
+        QCOMPARE(disc->mapToScene(QPointF()), discAt);
         QTest::mouseClick(window, Qt::LeftButton, {}, disc->mapToScene(QPointF(disc->width() / 2, disc->height() / 2)).toPoint());
         QVERIFY(!backend.tintPages());
         // D shows two pages side by side, and turns two at a time.

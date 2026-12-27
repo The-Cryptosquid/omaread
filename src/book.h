@@ -208,8 +208,9 @@ public:
     // Whether an image is ink, and the image redrawn in another color.
     static bool isInk(const QImage &image);
     static QImage inked(const QImage &image, const QColor &ink);
-    // Where a page's photographs lie, as fractions of it: solid areas of many
-    // tones. Words, line drawings, flat panels and a scan's paper are none.
+    // Where a page's photographs lie, as fractions of it: areas of many tones
+    // on the paper, one that isn't a rectangle as a line of it each. Words,
+    // line drawings, flat panels and a scan's paper are none.
     static QList<QRectF> findPictures(const QImage &page);
     // A page in the theme's colors, its pictures left as they are and what is
     // drawn in color keeping its hue.
