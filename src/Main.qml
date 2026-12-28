@@ -560,6 +560,49 @@ ApplicationWindow {
              : name === "blue" ? qsTr("Blue") : qsTr("Pink")
     }
 
+    // The books on show: the library's own, or, after C, the calibre
+    // library's, which are read where they are and join the library's own
+    // only once opened.
+    property bool calibreShown: false
+    readonly property var books: calibreShown ? backend.calibreBooks : backend.library
+    // The book chosen in the one not on show, for going back to it.
+    property int otherIndex: 0
+    function showCalibre(shown) {
+        if (shown === calibreShown)
+            return
+        if (shown)
+            backend.readCalibre()
+        closeShelfFind()
+        overview = false
+        const from = shelfView.currentIndex
+        calibreShown = shown
+        const at = Math.max(0, Math.min(otherIndex, shelf.length - 1))
+        otherIndex = from
+        shelfView.currentIndex = at
+        if (shelfView === bookshelf)
+            bookshelf.showNow(at)
+        else
+            shelfView.positionViewAtIndex(at, GridView.Contain)
+        say(shown ? qsTr("Calibre library") : qsTr("Your library"))
+    }
+    // Without a calibre library to show, one is asked for.
+    function toggleCalibre() {
+        if (calibreShown || backend.calibreFolder !== "")
+            showCalibre(!calibreShown)
+        else
+            backend.pickCalibre()
+    }
+    Connections {
+        target: backend
+        function onCalibrePicked() {
+            // Another library than the one on show is read afresh.
+            if (win.calibreShown)
+                backend.readCalibre()
+            else
+                win.showCalibre(true)
+        }
+    }
+
     // The library's books as shown: the filter chosen, the search typed, and
     // the order chosen.
     function inFilter(book, filter) {
@@ -570,7 +613,7 @@ ApplicationWindow {
     // And of which type: an EPUB is a book; a PDF, Markdown or text, a document.
     function typeOf(book) { return book.kind === "epub" ? "books" : book.kind === "comic" ? "comics" : "documents" }
     // The types the library holds: only with more than one is there a choice.
-    readonly property var libraryTypes: ["books", "comics", "documents"].filter(t => backend.library.some(b => typeOf(b) === t))
+    readonly property var libraryTypes: ["books", "comics", "documents"].filter(t => books.some(b => typeOf(b) === t))
     // Those of them shown, or all when every one it holds is hidden, so the
     // library never empties with no way back.
     readonly property var shownTypes: {
@@ -591,17 +634,23 @@ ApplicationWindow {
         showTypes(shownTypes.includes(type) ? shownTypes.filter(t => t !== type) : shownTypes.concat([type]))
     }
     // How many books a filter would show, of the types shown.
-    function countIn(filter) { return backend.library.filter(b => inFilter(b, filter) && inType(b)).length }
-    readonly property var shelf: {
+    function countIn(filter) { return books.filter(b => inFilter(b, filter) && inType(b)).length }
+    readonly property var ownShelf: arranged(backend.library)
+    readonly property var shelf: calibreShown ? arranged(books) : ownShelf
+    // Whether the library keeps a book, so it can be marked there: one of
+    // calibre's, once it's been opened.
+    function isKept(book) { return !!book && (!calibreShown || book.kept === true) }
+    function arranged(books) {
         const words = shelfSearch.text.trim().toLowerCase()
         const collator = (a, b) => a.localeCompare(b, Qt.locale().name, { numeric: true, sensitivity: "base" })
-        const books = backend.library.filter(b => inFilter(b, backend.libraryFilter) && inType(b)
-            && (words === "" || b.title.toLowerCase().includes(words) || (b.author || "").toLowerCase().includes(words)))
+        const shown = books.filter(b => inFilter(b, backend.libraryFilter) && inType(b)
+            && (words === "" || b.title.toLowerCase().includes(words) || (b.author || "").toLowerCase().includes(words)
+                || (b.series || "").toLowerCase().includes(words)))
         const sort = backend.librarySort
         // A series stands together, in its order, where its name would.
         const bySeries = (a, b) => collator(a.series || a.title, b.series || b.title)
                                    || (a.seriesIndex || 0) - (b.seriesIndex || 0) || collator(a.title, b.title)
-        return books.sort((a, b) => sort === "title" ? bySeries(a, b)
+        return shown.sort((a, b) => sort === "title" ? bySeries(a, b)
                                   : sort === "author" ? collator(a.author || "￿", b.author || "￿") || bySeries(a, b)
                                   : sort === "progress" ? b.progress - a.progress
                                   : b.recent - a.recent)
@@ -610,7 +659,7 @@ ApplicationWindow {
     // by their files' names, as nothing else would.
     readonly property var sharedTitles: {
         const seen = {}, shared = {}
-        for (const b of backend.library) {
+        for (const b of books) {
             const key = (b.title || "").toLowerCase() + "\n" + (b.author || "").toLowerCase()
             if (seen[key])
                 shared[key] = true
@@ -621,8 +670,9 @@ ApplicationWindow {
     function sharesTitle(book) {
         return sharedTitles[(book.title || "").toLowerCase() + "\n" + (book.author || "").toLowerCase()] === true
     }
-    readonly property var shelfView: backend.libraryView === "grid" ? shelfGrid
-                                   : backend.libraryView === "shelf" || backend.libraryView === "display" ? bookshelf : shelfList
+    readonly property string viewShown: calibreShown ? backend.calibreView : backend.libraryView
+    readonly property var shelfView: viewShown === "grid" ? shelfGrid
+                                   : viewShown === "shelf" || viewShown === "display" ? bookshelf : shelfList
     function sortName(sort) {
         return sort === "title" ? qsTr("Title") : sort === "author" ? qsTr("Author")
              : sort === "progress" ? qsTr("Progress") : qsTr("Recent")
@@ -657,11 +707,16 @@ ApplicationWindow {
     readonly property string showingName: [typesName,
                                            backend.libraryFilter !== "all" ? filterName(backend.libraryFilter) : ""]
                                           .filter(t => t !== "").join(" · ")
-    // Covers, a list, a bookshelf of spines, or one of covers, in turn.
-    function nextView() {
-        const views = ["grid", "list", "shelf", "display"]
-        backend.libraryView = views[(views.indexOf(backend.libraryView) + 1) % views.length]
+    // Covers, a list, a bookshelf of spines, or one of covers, in turn; for
+    // calibre's books, the first two.
+    readonly property var views: calibreShown ? ["grid", "list"] : ["grid", "list", "shelf", "display"]
+    function setView(view) {
+        if (calibreShown)
+            backend.calibreView = view
+        else
+            backend.libraryView = view
     }
+    function nextView() { setView(views[(views.indexOf(viewShown) + 1) % views.length]) }
     function spineName(style) {
         return style === "wash" ? qsTr("Colors") : style === "cloth" ? qsTr("Cloth")
              : style === "cover" ? qsTr("Cover") : qsTr("Printed")
@@ -1455,7 +1510,7 @@ ApplicationWindow {
     // change at once.
     function closeBook() {
         const path = backend.path
-        const book = backend.library.find(b => b.path === path)
+        const book = books.find(b => b.path === path)
         if (!book || backend.transition === "none"
                 || !opening.close(book, () => {
                        // The book's place once the library has it again:
@@ -1599,7 +1654,7 @@ ApplicationWindow {
     Shortcut { sequence: "T"; enabled: backend.open && !win.busy; onActivated: contents.open() }
     Shortcut { sequence: "Ctrl+N"; enabled: backend.open && !win.busy; onActivated: notebook.open() }
     Shortcut { sequence: "G"; enabled: win.reading; onActivated: skim.open() }
-    Shortcut { sequences: ["/", StandardKey.Find]; enabled: win.shelfKeys && backend.library.length > 0; onActivated: { win.searchOpen = true; shelfSearch.forceActiveFocus() } }
+    Shortcut { sequences: ["/", StandardKey.Find]; enabled: win.shelfKeys && win.books.length > 0; onActivated: { win.searchOpen = true; shelfSearch.forceActiveFocus() } }
     Shortcut { sequences: ["/", StandardKey.Find]; enabled: backend.open && settled && !help.opened && !contents.visible && !notebook.visible && !skim.visible && !settings.visible; onActivated: win.startFinding() }
     Shortcut { sequences: ["N", StandardKey.FindNext]; enabled: win.reading && backend.hitCount > 0; onActivated: backend.nextHit() }
     Shortcut { sequences: ["Shift+N", StandardKey.FindPrevious]; enabled: win.reading && backend.hitCount > 0; onActivated: backend.previousHit() }
@@ -1629,10 +1684,10 @@ ApplicationWindow {
     Shortcut { sequence: "PgUp"; enabled: win.shelfKeys && bookshelf.visible; onActivated: win.moveShelf(Qt.Key_PageUp) }
     Shortcut { sequence: "PgDown"; enabled: win.shelfKeys && bookshelf.visible; onActivated: win.moveShelf(Qt.Key_PageDown) }
     Shortcut { sequences: ["Return", "Enter"]; enabled: win.shelfKeys && win.shelf.length > 0; onActivated: win.openShelf() }
-    Shortcut { sequence: "Delete"; enabled: win.shelfKeys && win.shelf.length > 0; onActivated: win.forget(win.shelfBook()) }
+    Shortcut { sequence: "Delete"; enabled: win.shelfKeys && !win.calibreShown && win.shelf.length > 0; onActivated: win.forget(win.shelfBook()) }
     Shortcut {
         sequence: "M"
-        enabled: win.shelfKeys && win.shelf.length > 0
+        enabled: win.shelfKeys && win.shelf.length > 0 && win.isKept(win.shelfBook())
         onActivated: {
             // Read before the change: the book is the library's own entry,
             // and reads as changed once it is.
@@ -1646,6 +1701,7 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.reading && backend.canUndoRemoval; onActivated: { backend.undoRemoval(); win.say(qsTr("Restored")) } }
     Shortcut { sequence: "S"; enabled: win.shelfKeys; onActivated: win.nextSort() }
     Shortcut { sequence: "V"; enabled: win.shelfKeys; onActivated: win.nextView() }
+    Shortcut { sequence: "C"; enabled: win.shelfKeys; onActivated: win.toggleCalibre() }
     Shortcut { sequence: "L"; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.nextSpine() }
     Shortcut { sequence: "Z"; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.toggleOverview() }
     Shortcut { sequence: "-"; enabled: win.shelfKeys && win.shelfView === bookshelf; onActivated: win.stepShelves(1) }
@@ -1705,7 +1761,7 @@ ApplicationWindow {
                     anchors.leftMargin: parent.cased ? 0 : Math.max(24, (parent.width - 1080) / 2)
                     anchors.rightMargin: anchors.leftMargin
                     spacing: parent.cased ? 0 : 14
-                    visible: backend.library.length > 0
+                    visible: win.calibreShown || backend.library.length > 0
 
                     // The title, and on the shelf the case's top board it's on.
                     Rectangle {
@@ -1724,16 +1780,36 @@ ApplicationWindow {
                         spacing: 16
                         Label {
                             horizontalAlignment: Text.AlignLeft
-                            text: qsTr("Library")
+                            objectName: "libraryTitle"
+                            text: win.calibreShown ? "Calibre" : qsTr("Library")
                             font.pixelSize: win.uiSize * 2
                             font.bold: true
+                        }
+                        // The other library, a click away.
+                        Label {
+                            objectName: "otherLibrary"
+                            Layout.alignment: Qt.AlignBaseline
+                            visible: backend.calibreFolder !== ""
+                            text: win.calibreShown ? qsTr("Library") : "Calibre"
+                            color: otherArea.containsMouse ? theme.foreground : win.muted
+                            font.pixelSize: Math.round(win.uiSize * 1.3)
+                            Accessible.role: Accessible.Button
+                            Accessible.name: text
+                            Accessible.onPressAction: win.toggleCalibre()
+                            MouseArea {
+                                id: otherArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: win.toggleCalibre()
+                            }
                         }
                         // Not every book, with the bar that says so put away: which
                         // ones, a click away from the bar to choose others.
                         Label {
                             objectName: "shelfShowing"
                             Layout.alignment: Qt.AlignBaseline
-                            visible: win.showingName !== "" && !shelfFindBar.visible && backend.library.length > 0
+                            visible: win.showingName !== "" && !shelfFindBar.visible && win.books.length > 0
                             text: win.showingName
                             color: showingArea.containsMouse ? theme.foreground : theme.accent
                             font.pixelSize: Math.round(win.uiSize * 1.3)
@@ -1745,8 +1821,12 @@ ApplicationWindow {
                                 onClicked: { win.searchOpen = true; shelfSearch.forceActiveFocus() }
                             }
                         }
+                        // Without the reading time, the room it takes, so the rest
+                        // stays by the title.
+                        Item { Layout.fillWidth: true; visible: !readingStats.visible }
                         // Time spent reading, and books finished, once there's any.
                         Label {
+                            id: readingStats
                             objectName: "readingStats"
                             Layout.fillWidth: true
                             Layout.leftMargin: 8
@@ -1781,7 +1861,7 @@ ApplicationWindow {
                             }
                             objectName: "shelf"
                             anchors.fill: parent
-                            visible: backend.libraryView === "grid"
+                            visible: win.viewShown === "grid"
                             clip: true
                             readonly property int columns: Math.max(2, Math.floor(width / 190))
                             cellWidth: Math.floor(width / columns)
@@ -1884,7 +1964,7 @@ ApplicationWindow {
                             }
                             objectName: "shelfList"
                             anchors.fill: parent
-                            visible: backend.libraryView === "list"
+                            visible: win.viewShown === "list"
                             clip: true
                             spacing: 2
                             readonly property int rowStep: Math.round(win.uiSize * 5) + spacing
@@ -2000,13 +2080,14 @@ ApplicationWindow {
                             shelfHeight: backend.shelfHeight
                             overview: win.overview
                             moves: backend.transition !== "none"
-                            visible: backend.libraryView === "shelf" || backend.libraryView === "display"
-                            faceOut: backend.libraryView === "display"
+                            visible: win.shelfView === bookshelf
+                            faceOut: win.viewShown === "display"
                             fullBleed: true
                             spineStyle: backend.spineStyle
                             arrangement: backend.libraryFilter + "|" + win.shownTypes.join(",") + "|" + backend.librarySort + "|" + shelfSearch.text.trim()
                             footCovered: shelfFindBar.visible
-                            model: win.shelf
+                            // Every book of the model is drawn, seen or not.
+                            model: win.ownShelf
                             onPeekingChanged: if (peeking >= 0) captionTimer.stop()
                             onArrangementChanged: captionTimer.stop()
                             onActivated: win.openShelf()
@@ -2024,7 +2105,7 @@ ApplicationWindow {
                             // How the spines look is asked only where there are
                             // spines: a submenu can't be hidden itself, so its item is.
                             onAboutToShow: {
-                                const spines = backend.libraryView === "shelf" || backend.libraryView === "display"
+                                const spines = win.shelfView === bookshelf
                                 for (let i = 0; i < count; ++i) {
                                     const item = itemAt(i)
                                     if (item && (item.subMenu === spinesMenu || item.subMenu === shelvesMenu)) {
@@ -2050,7 +2131,7 @@ ApplicationWindow {
                             }
                             MenuItem {
                                 text: shelfMenu.book && shelfMenu.book.finished ? qsTr("Mark as not finished") : qsTr("Mark as finished")
-                                visible: shelfMenu.forBook
+                                visible: shelfMenu.forBook && win.isKept(shelfMenu.book)
                                 height: visible ? implicitHeight : 0
                                 onTriggered: {
                                     const book = shelfMenu.book
@@ -2061,7 +2142,7 @@ ApplicationWindow {
                             }
                             MenuItem {
                                 text: qsTr("Forget")
-                                visible: shelfMenu.forBook
+                                visible: shelfMenu.forBook && !win.calibreShown
                                 height: visible ? implicitHeight : 0
                                 onTriggered: win.forget(shelfMenu.book)
                             }
@@ -2137,13 +2218,13 @@ ApplicationWindow {
                                 }
                                 Repeater {
                                     model: [{ key: "grid", name: qsTr("Covers") }, { key: "list", name: qsTr("List") },
-                                            { key: "shelf", name: qsTr("Shelf") }, { key: "display", name: qsTr("Covers on a shelf") }]
+                                            { key: "shelf", name: qsTr("Shelf") }, { key: "display", name: qsTr("Covers on a shelf") }].filter(v => win.views.includes(v.key))
                                     delegate: MenuItem {
                                         required property var modelData
                                         text: modelData.name
                                         checkable: true
-                                        checked: backend.libraryView === modelData.key
-                                        onTriggered: backend.libraryView = modelData.key
+                                        checked: win.viewShown === modelData.key
+                                        onTriggered: win.setView(modelData.key)
                                     }
                                 }
                             }
@@ -2202,6 +2283,18 @@ ApplicationWindow {
                             }
                             MenuSeparator {}
                             MenuItem {
+                                objectName: "calibreItem"
+                                text: win.calibreShown ? qsTr("Your library")
+                                    : backend.calibreFolder !== "" ? qsTr("Calibre library") : qsTr("Calibre library…")
+                                onTriggered: win.toggleCalibre()
+                            }
+                            MenuItem {
+                                text: qsTr("Choose another Calibre library…")
+                                visible: win.calibreShown
+                                height: visible ? implicitHeight : 0
+                                onTriggered: backend.pickCalibre()
+                            }
+                            MenuItem {
                                 text: qsTr("Open a book…")
                                 onTriggered: backend.pickFile()
                             }
@@ -2229,7 +2322,12 @@ ApplicationWindow {
                                 wrapMode: Text.Wrap
                                 color: win.muted
                                 // With types hidden, saying so, as it may be why.
-                                text: (shelfSearch.text.trim() !== "" ? qsTr("No books match “%1”.").arg(shelfSearch.text.trim())
+                                objectName: "nothingShown"
+                                text: win.calibreShown && win.books.length === 0
+                                    ? (backend.calibreLoading ? qsTr("Reading the Calibre library…")
+                                     : backend.calibreFailed ? qsTr("The Calibre library couldn't be read.")
+                                     : qsTr("Nothing here that Omaread can read."))
+                                    : (shelfSearch.text.trim() !== "" ? qsTr("No books match “%1”.").arg(shelfSearch.text.trim())
                                      : backend.libraryFilter === "reading" ? qsTr("Nothing you're reading just now.")
                                      : backend.libraryFilter === "unread" ? qsTr("Every book here has been started.")
                                      : backend.libraryFilter === "finished" ? qsTr("No books finished yet.")
@@ -2238,6 +2336,7 @@ ApplicationWindow {
                             }
                             Button {
                                 objectName: "clearShelfFilters"
+                                visible: win.books.length > 0
                                 Layout.alignment: Qt.AlignHCenter
                                 text: qsTr("Clear filters")
                                 flat: true
@@ -2263,7 +2362,7 @@ ApplicationWindow {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: shelfFindRow.implicitHeight + 16
-                    visible: backend.library.length > 0 && (win.searchOpen || shelfSearch.text !== "" || sortMenu.visible)
+                    visible: win.books.length > 0 && (win.searchOpen || shelfSearch.text !== "" || sortMenu.visible)
                     color: win.panel
                     // Over the lowest shelf, it casts a little shadow up the books.
                     Rectangle {
@@ -2474,7 +2573,7 @@ ApplicationWindow {
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 480)
                     spacing: 16
-                    visible: backend.library.length === 0
+                    visible: !win.calibreShown && backend.library.length === 0
 
                     Label {
                         Layout.fillWidth: true
@@ -2499,6 +2598,15 @@ ApplicationWindow {
                         primary: true
                         focusPolicy: Qt.NoFocus
                         onClicked: backend.pickFile()
+                    }
+                    Button {
+                        objectName: "emptyCalibre"
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: backend.calibreFolder !== ""
+                        text: qsTr("Calibre library") + "  (C)"
+                        flat: true
+                        focusPolicy: Qt.NoFocus
+                        onClicked: win.toggleCalibre()
                     }
                     Button {
                         objectName: "emptyHelp"

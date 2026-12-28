@@ -48,6 +48,12 @@ constexpr int coverHeight = 480;
 // The files a watched folder's books are.
 const QStringList bookSuffixes = {"epub", "pdf", "cbz", "cbr", "cb7", "cbt", "md", "markdown", "txt"};
 
+// What a file's suffix says it is, before it's read.
+QString kindOf(const QString &suffix) {
+    return suffix == "pdf" ? "pdf" : suffix == "epub" ? "epub" : suffix.startsWith("cb") ? "comic"
+         : suffix == "txt" ? "text" : "markdown";
+}
+
 QString defaultStateDirectory() {
     QString state = qEnvironmentVariable("XDG_STATE_HOME");
     if (state.isEmpty())
@@ -107,13 +113,41 @@ Backend::Backend(const QString &stateDirectory, FilePicker *picker, QObject *par
     connect(&m_pageTimer, &QTimer::timeout, this, &Backend::countPages);
     connect(m_picker, &FilePicker::openSelected, this, &Backend::openUrl);
     connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { setProblem(Problem::Picker, message); });
+    connect(m_picker, &FilePicker::directorySelected, this, [this](const QUrl &url) {
+        if (!Calibre::isLibrary(url.toLocalFile())) {
+            setProblem(Problem::NotCalibre, url.toLocalFile());
+            return;
+        }
+        setProblem(Problem::None);
+        setCalibreFolder(url.toLocalFile());
+        emit calibrePicked();
+    });
+    const auto calibreEdited = [this] {
+        m_calibreListedValid = false;
+        emit calibreChanged();
+    };
+    connect(&m_calibre, &Calibre::changed, this, [this, calibreEdited] {
+        followCalibre();
+        calibreEdited();
+    });
+    // Its books show how far they've been read, which the library knows.
+    connect(this, &Backend::libraryChanged, this, calibreEdited);
     m_canSave = readState();
+    // Tests choose their own.
+    m_calibre.setFolder(!m_calibreChosen.isEmpty() ? m_calibreChosen
+                        : stateDirectory.isEmpty() ? Calibre::configuredFolder() : QString());
     if (!m_canSave)
         setProblem(Problem::LibraryUnreadable, m_stateFile);
     // After the window has what it needs: the folders, then the covers.
     QTimer::singleShot(0, this, [this] {
         scanFolders();
         fillCovers();
+        // A book opened from calibre that isn't where it was: calibre says
+        // where it went.
+        if (std::any_of(m_library.cbegin(), m_library.cend(), [](const Entry &entry) {
+                return !entry.calibre.isEmpty() && !QFileInfo::exists(entry.path);
+            }))
+            m_calibre.load();
     });
 }
 
@@ -185,6 +219,9 @@ bool Backend::readState() {
         for (const QJsonValue &folder : state.value("folders").toArray())
             m_folders << folder.toString();
     }
+    m_calibreChosen = state.value("calibreFolder").toString();
+    if (state.value("calibreView").toString() == "list")
+        m_calibreView = "list";
     for (const QJsonValue &value : state.value("books").toArray()) {
         const QJsonObject book = value.toObject();
         Entry entry{book.value("path").toString(), book.value("title").toString(), book.value("author").toString(),
@@ -201,6 +238,7 @@ bool Backend::readState() {
         entry.edge = book.value("edgeSpread").isDouble() ? book.value("edge").toDouble(-1) : -1;
         entry.edgeSpread = book.value("edgeSpread").toDouble();
         entry.encryptedOf = book.value("encryptedOf").toString();
+        entry.calibre = book.value("calibre").toString();
         for (const QJsonValue &mark : book.value("highlights").toArray()) {
             const QJsonObject m = mark.toObject();
             Highlight h{m.value("section").toInt(), m.value("start").toInt(), m.value("end").toInt(),
@@ -229,7 +267,7 @@ void Backend::save() {
     if (!m_canSave)
         return;
     QJsonArray books;
-    for (const Entry &entry : std::as_const(m_library))
+    for (const Entry &entry : std::as_const(m_library)) {
         books.append(QJsonObject{{"path", entry.path},         {"title", entry.title},
                                  {"author", entry.author},     {"kind", entry.kind},
                                  {"section", entry.section},   {"sections", entry.sections},
@@ -265,6 +303,13 @@ void Backend::save() {
                                                                    {"text", mark.text}});
                                       return marks;
                                   }()}});
+        // Only a book from calibre has one.
+        if (!entry.calibre.isEmpty()) {
+            QJsonObject book = books.last().toObject();
+            book.insert("calibre", entry.calibre);
+            books.replace(books.size() - 1, book);
+        }
+    }
     const QJsonObject state{
         {"textScale", m_textScale}, {"tintPages", m_tintPages}, {"tintComics", m_tintComics}, {"spread", m_spread}, {"facingPages", m_facingPages},
         {"transition", m_transition},
@@ -278,6 +323,7 @@ void Backend::save() {
              return days;
          }()}, {"librarySort", m_librarySort}, {"libraryFilter", m_libraryFilter},
         {"libraryHidden", QJsonArray::fromStringList(m_libraryHidden)}, {"spineStyle", m_spineStyle}, {"shelfHeight", m_shelfHeight},
+        {"calibreFolder", m_calibreChosen}, {"calibreView", m_calibreView},
         {"books", books}};
     QDir().mkpath(QFileInfo(m_stateFile).path());
     // Atomic, so a crash mid-write never loses the whole library.
@@ -332,6 +378,106 @@ QVariantList Backend::library() const {
     return m_listed;
 }
 
+double Backend::Entry::read() const {
+    const double part = progress >= 0 ? progress
+                      : sections <= 0 ? 0
+                      : kind == "pdf" || kind == "comic" ? double(section + 1) / sections
+                                                         : (section + position) / sections;
+    return finished ? 1.0 : std::clamp(part, 0.0, 1.0);
+}
+
+QVariantList Backend::calibreBooks() const {
+    if (m_calibreListedValid)
+        return m_calibreListed;
+    QHash<QString, const Entry *> opened;
+    for (const Entry &entry : m_library)
+        if (!entry.hidden)
+            opened.insert(entry.path, &entry);
+    QHash<QString, int> volumes;
+    for (const Calibre::Item &item : m_calibre.items())
+        if (!item.series.isEmpty())
+            ++volumes[item.series];
+    QVariantList list;
+    list.reserve(m_calibre.items().size());
+    for (const Calibre::Item &item : m_calibre.items()) {
+        const Entry *entry = opened.value(item.path);
+        const QFileInfo info(item.path);
+        const bool started = entry && entry->opened > 0, volume = volumes.value(item.series) > 1;
+        list << QVariantMap{{"path", item.path},
+                            {"title", item.title},
+                            {"author", item.author},
+                            {"kind", kindOf(info.suffix().toLower())},
+                            {"fileName", info.fileName()},
+                            {"progress", entry ? entry->read() : 0.0},
+                            {"exists", item.exists},
+                            {"size", double(item.size)},
+                            {"finished", entry && entry->finished},
+                            {"started", started},
+                            {"marks", entry ? int(entry->highlights.size() + entry->bookmarks.size()) : 0},
+                            {"recent", double(started ? entry->opened : item.added)},
+                            {"series", volume ? item.series : QString()},
+                            {"seriesIndex", volume ? item.seriesIndex : 0.0},
+                            {"cover", item.cover.isEmpty() ? QString() : QUrl::fromLocalFile(item.cover).toString()},
+                            {"aspect", item.aspect},
+                            // Whether the library has it too, to be marked there.
+                            {"kept", entry != nullptr}};
+    }
+    m_calibreListed = list;
+    m_calibreListedValid = true;
+    // As the library's own list is: the place in a book moves as it's read.
+    QTimer::singleShot(0, const_cast<Backend *>(this), [this] { m_calibreListedValid = false; });
+    return list;
+}
+
+void Backend::setCalibreFolder(const QString &folder) {
+    m_calibreChosen = folder;
+    m_calibre.setFolder(folder);
+    scheduleSave();
+}
+
+void Backend::pickCalibre() {
+    m_picker->openDirectory();
+}
+
+// The books opened from calibre, as it has them now. It names a book's file
+// and folder after its title and author, and moves them when either is
+// corrected: its place, highlights and notes go with it.
+void Backend::followCalibre() {
+    if (m_calibre.loading() || std::none_of(m_library.cbegin(), m_library.cend(),
+                                            [](const Entry &entry) { return !entry.calibre.isEmpty(); }))
+        return;
+    QHash<QString, const Calibre::Item *> items;
+    for (const Calibre::Item &item : m_calibre.items())
+        items.insert(item.uuid, &item);
+    QSet<QString> listed;
+    for (const Entry &entry : std::as_const(m_library))
+        listed.insert(entry.path);
+    bool edited = false;
+    for (Entry &entry : m_library) {
+        const Calibre::Item *item = entry.calibre.isEmpty() ? nullptr : items.value(entry.calibre);
+        // The one being read is known by its path until it's closed.
+        if (!item || (m_book && m_book->path == entry.path))
+            continue;
+        if (entry.path != item->path && !QFileInfo::exists(entry.path) && item->exists && !listed.contains(item->path)
+            && QFileInfo(entry.path).suffix() == QFileInfo(item->path).suffix()) {
+            listed.insert(item->path);
+            entry.path = item->path;
+            edited = true;
+        }
+        const QString author = item->author.isEmpty() ? entry.author : item->author;
+        if (entry.title != item->title || entry.author != author) {
+            entry.title = item->title;
+            entry.author = author;
+            edited = true;
+        }
+    }
+    if (edited) {
+        libraryEdited();
+        scheduleSave();
+        fillCovers();
+    }
+}
+
 QVariantList Backend::listLibrary() const {
     // Only two volumes or more make a set: a lone one stands as any book.
     // Each volume keeps its own cover's color.
@@ -345,12 +491,6 @@ QVariantList Backend::listLibrary() const {
             continue;
         const QString cover = coverFile(entry.path, entry.kind);
         const bool sameCover = entry.toneOf == QFileInfo(cover).fileName();
-        const double progress =
-            entry.progress >= 0 ? entry.progress
-            : entry.sections <= 0 ? 0
-            : entry.kind == "pdf" || entry.kind == "comic"
-                ? double(entry.section + 1) / entry.sections
-                : (entry.section + entry.position) / entry.sections;
         list << QVariantMap{{"path", entry.path},
                             // A title that is only the file's name, as older entries kept it, tidied.
                             {"title", entry.title.isEmpty() || entry.title == QFileInfo(entry.path).completeBaseName()
@@ -358,7 +498,7 @@ QVariantList Backend::listLibrary() const {
                             {"author", entry.author},
                             {"kind", entry.kind},
                             {"fileName", QFileInfo(entry.path).fileName()},
-                            {"progress", entry.finished ? 1.0 : std::clamp(progress, 0.0, 1.0)},
+                            {"progress", entry.read()},
                             {"exists", QFileInfo::exists(entry.path)},
                             // How thick its spine stands on the shelf.
                             {"size", double(QFileInfo(entry.path).size())},
@@ -396,6 +536,8 @@ QString Backend::error() const {
     case Problem::Empty: return tr("%1 has nothing in it to read.").arg(name);
     case Problem::Protected: return tr("%1 is copy-protected, so Omaread can't open it.").arg(name);
     case Problem::Picker: return m_problemDetail;
+    case Problem::NotCalibre:
+        return tr("%1 isn't a Calibre library. Choose the folder with metadata.db in it.").arg(name);
     case Problem::LibraryUnreadable:
         return tr("Couldn't read %1. Saving is disabled until you reopen Omaread.").arg(m_problemDetail);
     case Problem::Unsaved:
@@ -1052,6 +1194,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
     qint64 finishedAt = 0;
     int rightToLeft = -1;
     qint64 added = 0;
+    QString calibre;
     QString tone, toneOf;
     double edge = -1, edgeSpread = 0;
     const auto it = std::find_if(m_library.begin(), m_library.end(),
@@ -1070,8 +1213,22 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
         toneOf = it->toneOf;
         edge = it->edge;
         edgeSpread = it->edgeSpread;
+        // Opened from calibre before: still called what calibre calls it.
+        calibre = it->calibre;
+        if (!calibre.isEmpty()) {
+            m_book->title = it->title;
+            m_book->author = it->author;
+        }
         m_library.erase(it);
     }
+    for (const Calibre::Item &item : m_calibre.items())
+        if (item.path == m_book->path) {
+            calibre = item.uuid;
+            m_book->title = item.title;
+            if (!item.author.isEmpty())
+                m_book->author = item.author;
+            break;
+        }
     const QString stamp = fileStamp(m_book->path);
     m_library.prepend(Entry{m_book->path, m_book->title, m_book->author, m_book->kindName(), m_section,
                             m_book->sectionCount(), m_position, QDateTime::currentMSecsSinceEpoch(), progress(),
@@ -1080,6 +1237,7 @@ void Backend::loaded(int generation, const QString &path, const Loaded &result) 
                             m_book->series, m_book->seriesIndex, stamp, m_book->length(), stamp});
     m_library.first().edge = edge;
     m_library.first().edgeSpread = edgeSpread;
+    m_library.first().calibre = calibre;
     if (m_book->encrypted)
         m_library.first().encryptedOf = stamp;
     // Enough to find any recent book again without the list becoming an
@@ -1616,9 +1774,7 @@ void Backend::scanFolders() {
             continue;
         const QFileInfo info(path);
         const QString suffix = info.suffix().toLower();
-        const QString kind = suffix == "pdf" ? "pdf" : suffix == "epub" ? "epub"
-                           : suffix.startsWith("cb") ? "comic" : suffix == "txt" ? "text" : "markdown";
-        m_library << Entry{path, Book::titleFromFileName(path), {}, kind, 0, 0, 0, 0, -1, {}, {}, false, 0, -1,
+        m_library << Entry{path, Book::titleFromFileName(path), {}, kindOf(suffix), 0, 0, 0, 0, -1, {}, {}, false, 0, -1,
                            info.birthTime().isValid() ? info.birthTime().toMSecsSinceEpoch()
                                                       : info.lastModified().toMSecsSinceEpoch(), false,
                            {}, {}, {}, 0, {}, 0, {}};
@@ -1678,6 +1834,8 @@ void Backend::close() {
     emit sectionChanged();
     emit positionChanged();
     libraryEdited();
+    // Calibre may have moved it while it was open.
+    followCalibre();
     countPages();
 }
 

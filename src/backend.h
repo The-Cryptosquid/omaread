@@ -17,6 +17,7 @@
 #include <variant>
 
 #include "book.h"
+#include "calibre.h"
 #include "layout.h"
 #include "pageprovider.h"
 
@@ -29,6 +30,16 @@ class QQuickTextDocument;
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList library READ library NOTIFY libraryChanged)
+    // The books of the calibre library, as the library lists its own, with
+    // how far any opened from it has been read; and the library's folder,
+    // empty when none is known.
+    Q_PROPERTY(QVariantList calibreBooks READ calibreBooks NOTIFY calibreChanged)
+    Q_PROPERTY(QString calibreFolder READ calibreFolder NOTIFY calibreChanged)
+    Q_PROPERTY(bool calibreLoading READ calibreLoading NOTIFY calibreChanged)
+    Q_PROPERTY(bool calibreFailed READ calibreFailed NOTIFY calibreChanged)
+    // How they are shown: as a "grid" of covers or a "list". A bookcase draws
+    // every spine it holds, too many for a library of thousands.
+    Q_PROPERTY(QString calibreView READ calibreView WRITE setCalibreView NOTIFY settingsChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     // Decided once at startup, independent of the dismissible warning.
@@ -180,6 +191,14 @@ public:
     PageProvider *createPageProvider() const { return new PageProvider(m_open); }
 
     QVariantList library() const;
+    QVariantList calibreBooks() const;
+    QString calibreFolder() const { return m_calibre.folder(); }
+    bool calibreLoading() const { return m_calibre.loading(); }
+    bool calibreFailed() const { return m_calibre.failed(); }
+    // A library chosen, in place of the one calibre opens.
+    void setCalibreFolder(const QString &folder);
+    QString calibreView() const { return m_calibreView; }
+    void setCalibreView(const QString &view) { setChoice(&m_calibreView, view, {"grid", "list"}); }
     bool loading() const { return m_loading; }
     QString error() const;
     bool canSave() const { return m_canSave; }
@@ -333,6 +352,9 @@ public:
     void setFolders(const QStringList &folders);
     Q_INVOKABLE void forget(int index);
     Q_INVOKABLE void pickFile();
+    // Reads the calibre library, the first time it's shown.
+    Q_INVOKABLE void readCalibre() { m_calibre.load(); }
+    Q_INVOKABLE void pickCalibre();
     Q_INVOKABLE void close();
     Q_INVOKABLE void goTo(int section, double position = 0);
     // While held, a book that has finished loading waits to be taken in,
@@ -452,6 +474,9 @@ public slots:
 
 signals:
     void libraryChanged();
+    void calibreChanged();
+    // A calibre library was chosen, to be shown.
+    void calibrePicked();
     void loadingChanged();
     void errorChanged();
     void passwordChanged();
@@ -485,7 +510,7 @@ signals:
     void settingsChanged();
 
 private:
-    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Protected, Picker, Unsaved, LibraryUnreadable };
+    enum class Problem { None, Missing, Unreadable, Unsupported, Empty, Protected, Picker, Unsaved, LibraryUnreadable, NotCalibre };
     struct Entry {
         QString path, title, author, kind;
         int section = 0, sections = 0;
@@ -525,6 +550,11 @@ private:
         // An encrypted PDF deliberately has no cover. Only check it again
         // when the file changes.
         QString encryptedOf = {};
+        // Opened from calibre: its name there, by which it's found again
+        // when calibre moves its file, and is called what calibre calls it.
+        QString calibre = {};
+        // How far it's been read, 0 to 1, as the library shows it.
+        double read() const;
     };
     struct Loaded {
         std::shared_ptr<Book> book;
@@ -633,6 +663,13 @@ private:
     QSet<QString> m_lengthTried;
     void fillLengths();
     void saveCover(const std::shared_ptr<Book> &book);
+    Calibre m_calibre;
+    // The library chosen by hand; empty for the one calibre opens.
+    QString m_calibreChosen;
+    QString m_calibreView = "grid";
+    mutable QVariantList m_calibreListed;
+    mutable bool m_calibreListedValid = false;
+    void followCalibre();
     // Watched folders.
     QStringList m_folders;
     QFileSystemWatcher m_watcher;
