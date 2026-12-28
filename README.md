@@ -1,5 +1,15 @@
 # Omaread
 
+> **This is a fork of [yamz8/omaread](https://github.com/yamz8/omaread)** that adds a Calibre library as a second place to read from. All the rest is the original project's work.
+>
+> **What's changed here**
+> - Press `C`, or use the Library | Calibre switch in the corner, to browse your [Calibre library](#calibre) and read its books where they are, without copying them into `~/Books`.
+> - Titles, authors, series and covers come from Calibre, whose folder is never written to.
+> - Your place, highlights and notes are kept, even when Calibre renames a book's files.
+> - Searching the library also finds series by name.
+>
+> Offered to the original project in [pull request #23](https://github.com/yamz8/omaread/pull/23). To install this version, clone this repository and follow [Building](#building).
+
 ![The library: classics standing on a two-shelf bookcase, each spine in its cover's colors](docs/library.png)
 
 A book reader for [Omarchy](https://omarchy.org). EPUBs, comics and PDF books, read from the keyboard in your theme's colors, and opened again where you stopped.
