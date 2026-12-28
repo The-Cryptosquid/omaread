@@ -6032,6 +6032,22 @@ private slots:
         QVERIFY(bookcase->isVisible());
         QCOMPARE(bookcase->property("currentIndex").toInt(), 2);
         QCOMPARE(picker.directoriesAsked, 1);
+
+        // The switch does the same by mouse, over the bookcase and the covers,
+        // and leaves the keys to the library.
+        const auto click = [&](const char *side) {
+            auto *at = item(window->contentItem(), side);
+            QVERIFY2(at && at->isVisible(), side);
+            QTest::mouseClick(window, Qt::LeftButton, {}, at->mapToScene(QPointF(at->width() / 2, at->height() / 2)).toPoint());
+        };
+        click("showsCalibre");
+        QTRY_VERIFY(window->property("calibreShown").toBool());
+        QTRY_COMPARE(titles().size(), 3);
+        click("showsLibrary");
+        QTRY_VERIFY(!window->property("calibreShown").toBool());
+        QVERIFY(bookcase->isVisible() && !backend.isOpen());
+        QTest::keyClick(window, Qt::Key_C);
+        QVERIFY(window->property("calibreShown").toBool());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 

@@ -40,7 +40,7 @@ The library stands every book you've opened on a shelf, by its spine, the one yo
 
 ### Calibre
 
-`C` shows your [Calibre](https://calibre-ebook.com) library, and `C` again your own. Its books are read where they are, with Calibre's own titles, authors, series and covers, as covers or a list (`V`), searched and sorted as the library is. One joins your own library once you open it, with your place, highlights and notes, and keeps them when Calibre renames its files. Where Calibre has a book in several formats, Omaread opens the EPUB first, then a comic, then the PDF; a book only in formats it can't read, such as MOBI, isn't listed.
+`C`, or the switch in the library's corner, shows your [Calibre](https://calibre-ebook.com) library, and again your own. Its books are read where they are, with Calibre's own titles, authors, series and covers, as covers or a list (`V`), searched and sorted as the library is. One joins your own library once you open it, with your place, highlights and notes, and keeps them when Calibre renames its files. Where Calibre has a book in several formats, Omaread opens the EPUB first, then a comic, then the PDF; a book only in formats it can't read, such as MOBI, isn't listed.
 
 Omaread opens the library Calibre does; a right click there chooses another. It never writes to Calibre's folder, and Calibre needn't be running.
 

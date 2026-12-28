@@ -1776,6 +1776,7 @@ ApplicationWindow {
                         id: titleRow
                         anchors.left: parent.left
                         anchors.right: parent.right
+                        anchors.rightMargin: librarySwitch.visible ? librarySwitch.width + 16 : 0
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 16
                         Label {
@@ -1784,25 +1785,6 @@ ApplicationWindow {
                             text: win.calibreShown ? "Calibre" : qsTr("Library")
                             font.pixelSize: win.uiSize * 2
                             font.bold: true
-                        }
-                        // The other library, a click away.
-                        Label {
-                            objectName: "otherLibrary"
-                            Layout.alignment: Qt.AlignBaseline
-                            visible: backend.calibreFolder !== ""
-                            text: win.calibreShown ? qsTr("Library") : "Calibre"
-                            color: otherArea.containsMouse ? theme.foreground : win.muted
-                            font.pixelSize: Math.round(win.uiSize * 1.3)
-                            Accessible.role: Accessible.Button
-                            Accessible.name: text
-                            Accessible.onPressAction: win.toggleCalibre()
-                            MouseArea {
-                                id: otherArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: win.toggleCalibre()
-                            }
                         }
                         // Not every book, with the bar that says so put away: which
                         // ones, a click away from the bar to choose others.
@@ -1821,12 +1803,8 @@ ApplicationWindow {
                                 onClicked: { win.searchOpen = true; shelfSearch.forceActiveFocus() }
                             }
                         }
-                        // Without the reading time, the room it takes, so the rest
-                        // stays by the title.
-                        Item { Layout.fillWidth: true; visible: !readingStats.visible }
                         // Time spent reading, and books finished, once there's any.
                         Label {
-                            id: readingStats
                             objectName: "readingStats"
                             Layout.fillWidth: true
                             Layout.leftMargin: 8
@@ -2349,6 +2327,19 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+
+                // At the heading's end, or over the bookcase's corner.
+                LibrarySwitch {
+                    id: librarySwitch
+                    objectName: "librarySwitch"
+                    readonly property bool cased: parent.cased && !win.calibreShown
+                    anchors.right: parent.right
+                    anchors.rightMargin: cased ? 20 : Math.max(24, (parent.width - 1080) / 2)
+                    anchors.top: parent.top
+                    anchors.topMargin: cased ? 12 : 40 + Math.round((titleRow.height - height) / 2)
+                    visible: backend.calibreFolder !== ""
+                    enabled: win.browsing || shelfSearch.activeFocus
                 }
 
                 // Searching the library, as a book is searched, and which books
