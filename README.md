@@ -6,6 +6,7 @@
 > - Press `C`, or use the Library | Calibre switch in the corner, to browse your [Calibre library](#calibre) and read its books where they are, without copying them into `~/Books`.
 > - Titles, authors, series and covers come from Calibre, whose folder is never written to.
 > - Your place, highlights and notes are kept, even when Calibre renames a book's files.
+> - A search bar stays at the foot of the Calibre library: click it, or press `/`, and type.
 > - Searching the library also finds series by name.
 >
 > Offered to the original project in [pull request #23](https://github.com/yamz8/omaread/pull/23). To install this version, clone this repository and follow [Building](#building).
@@ -50,7 +51,7 @@ The library stands every book you've opened on a shelf, by its spine, the one yo
 
 ### Calibre
 
-`C`, or the switch in the library's corner, shows your [Calibre](https://calibre-ebook.com) library, and again your own. Its books are read where they are, with Calibre's own titles, authors, series and covers, as covers or a list (`V`), searched and sorted as the library is. One joins your own library once you open it, with your place, highlights and notes, and keeps them when Calibre renames its files. Where Calibre has a book in several formats, Omaread opens the EPUB first, then a comic, then the PDF; a book only in formats it can't read, such as MOBI, isn't listed.
+`C`, or the switch in the library's corner, shows your [Calibre](https://calibre-ebook.com) library, and again your own. Its books are read where they are, with Calibre's own titles, authors, series and covers, as covers or a list (`V`), searched and sorted as the library is, from a bar that stays at the window's foot. One joins your own library once you open it, with your place, highlights and notes, and keeps them when Calibre renames its files. Where Calibre has a book in several formats, Omaread opens the EPUB first, then a comic, then the PDF; a book only in formats it can't read, such as MOBI, isn't listed.
 
 Omaread opens the library Calibre does; a right click there chooses another. It never writes to Calibre's folder, and Calibre needn't be running.
 

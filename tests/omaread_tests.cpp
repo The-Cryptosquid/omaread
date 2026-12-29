@@ -5987,6 +5987,9 @@ private slots:
         QTest::keyClick(window, Qt::Key_C);
         QCOMPARE(picker.directoriesAsked, 1);
         QVERIFY(!window->property("calibreShown").toBool());
+        auto *findBar = window->findChild<QQuickItem *>("shelfFindBar");
+        auto *search = window->findChild<QQuickItem *>("shelfSearch");
+        QVERIFY(findBar && search && !findBar->isVisible());
         emit picker.directorySelected(QUrl::fromLocalFile(folder.path()));
         QVERIFY(window->property("calibreShown").toBool());
         // By title, a series stands together where its name would.
@@ -6006,6 +6009,23 @@ private slots:
         QTRY_COMPARE(titles(), QStringList({"First", "Second"}));
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_COMPARE(titles().size(), 3);
+        // The find bar stays under calibre's books, without taking their
+        // keys: a click in it is enough to search, and Escape gives them back.
+        QVERIFY(findBar->isVisible() && !search->hasActiveFocus());
+        QTest::mouseClick(window, Qt::LeftButton, {}, search->mapToScene(QPointF(search->width() / 2, search->height() / 2)).toPoint());
+        QVERIFY(search->hasActiveFocus());
+        typeInto(window, "river");
+        QTRY_COMPARE(titles(), QStringList({"The River"}));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(titles().size(), 3);
+        QVERIFY(findBar->isVisible() && !search->hasActiveFocus());
+        // The order's menu, closed with no search begun, leaves them too.
+        auto *sortMenu = window->findChild<QObject *>("sortMenu");
+        QVERIFY(sortMenu && QMetaObject::invokeMethod(sortMenu, "open"));
+        QTRY_VERIFY(sortMenu->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(sortMenu, "close"));
+        QTRY_VERIFY(!sortMenu->property("visible").toBool());
+        QTRY_VERIFY(window->property("shelfKeys").toBool());
 
         // It isn't the library's to forget, nor, unopened, to mark.
         QTest::keyClick(window, Qt::Key_Delete);
@@ -6029,7 +6049,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_C);
         QVERIFY(!window->property("calibreShown").toBool());
         QTRY_COMPARE(titles(), QStringList({"Own 0", "Own 1", "Own 2", "Own 3", "The River"}));
-        QVERIFY(bookcase->isVisible());
+        QVERIFY(bookcase->isVisible() && !findBar->isVisible());
         QCOMPARE(bookcase->property("currentIndex").toInt(), 2);
         QCOMPARE(picker.directoriesAsked, 1);
 
