@@ -6142,14 +6142,17 @@ private slots:
         QTest::keyClick(window, Qt::Key_Right);
         QCOMPARE(bookcase->property("currentIndex").toInt(), 2);
 
-        // The bookcase has the whole window, with no switch, until calibre's
-        // books have been shown, even with a library known.
+        // The bookcase has the whole window until a calibre library is known;
+        // then the switch is there from the start, above the books.
         auto *sides = window->findChild<QQuickItem *>("librarySwitch");
         QVERIFY(sides && !sides->isVisible());
-        backend.setCalibreFolder(folder.path());
-        QVERIFY(!sides->isVisible());
         QCOMPARE(bookcase->mapToScene(QPointF(0, 0)).y(), 0.0);
+        backend.setCalibreFolder(folder.path());
+        QVERIFY(sides->isVisible());
+        QTRY_VERIFY(bookcase->mapToScene(QPointF(0, 0)).y() >= sides->mapToScene(QPointF(0, sides->height())).y());
         backend.setCalibreFolder({});
+        QVERIFY(!sides->isVisible());
+        QTRY_COMPARE(bookcase->mapToScene(QPointF(0, 0)).y(), 0.0);
         QCOMPARE(backend.calibreFolder(), QString());
 
         // Without one known, C asks for it; chosen, it's shown, as covers.

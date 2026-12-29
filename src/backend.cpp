@@ -214,7 +214,6 @@ bool Backend::readState() {
             m_folders << folder.toString();
     }
     m_calibreChosen = state.value("calibreFolder").toString();
-    m_calibreUsed = state.value("calibreUsed").toBool();
     if (state.value("calibreView").toString() == "list")
         m_calibreView = "list";
     for (const QJsonValue &value : state.value("books").toArray()) {
@@ -318,7 +317,7 @@ void Backend::save() {
              return days;
          }()}, {"librarySort", m_librarySort}, {"libraryFilter", m_libraryFilter},
         {"libraryHidden", QJsonArray::fromStringList(m_libraryHidden)}, {"spineStyle", m_spineStyle}, {"shelfHeight", m_shelfHeight},
-        {"calibreFolder", m_calibreChosen}, {"calibreView", m_calibreView}, {"calibreUsed", m_calibreUsed},
+        {"calibreFolder", m_calibreChosen}, {"calibreView", m_calibreView},
         {"books", books}};
     QDir().mkpath(QFileInfo(m_stateFile).path());
     // Atomic, so a crash mid-write never loses the whole library.
@@ -513,15 +512,6 @@ void Backend::seekMoved() {
         m_calibre.load();
         followCalibre();
     }
-}
-
-void Backend::readCalibre() {
-    if (!m_calibreUsed) {
-        m_calibreUsed = true;
-        emit settingsChanged();
-        scheduleSave();
-    }
-    m_calibre.load();
 }
 
 QVariantList Backend::listLibrary() const {
