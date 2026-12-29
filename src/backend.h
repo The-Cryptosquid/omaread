@@ -378,8 +378,9 @@ public:
     // dark blue that disappears on a dark theme.
     Q_INVOKABLE void paintHighlights(QQuickTextDocument *document, const QVariantMap &colors,
                                      const QVariantMap &inks = {}, const QColor &link = {}) const;
-    // The open book's highlights and notes as Markdown, copied to the clipboard.
-    Q_INVOKABLE void copyNotes();
+    // The open book's highlights and notes as Markdown, copied to the
+    // clipboard: the notebook's rows given, or all of them when none are.
+    Q_INVOKABLE void copyNotes(const QVariantList &chosen = {});
     // Looks a word up in a dictionary installed here, sdcv's or dictd's; the
     // answer comes in lookedUp, with an empty definition when there was none.
     Q_INVOKABLE void lookUp(const QString &word);

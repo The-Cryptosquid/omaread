@@ -2108,11 +2108,27 @@ void Backend::paintHighlights(QQuickTextDocument *document, const QVariantMap &c
     m_painting = false;
 }
 
-void Backend::copyNotes() {
+void Backend::copyNotes(const QVariantList &chosen) {
     const Entry *entry = openEntry();
     if (!entry || !m_book)
         return;
-    copyText(m_book->notesMarkdown(entry->highlights, entry->bookmarks));
+    if (chosen.isEmpty()) {
+        copyText(m_book->notesMarkdown(entry->highlights, entry->bookmarks));
+        return;
+    }
+    QList<Highlight> highlights;
+    QList<Bookmark> bookmarks;
+    for (const QVariant &row : chosen) {
+        const QVariantMap mark = row.toMap();
+        const int index = mark.value("index", -1).toInt();
+        if (mark.value("kind").toString() == "bookmark") {
+            if (index >= 0 && index < entry->bookmarks.size())
+                bookmarks << entry->bookmarks[index];
+        } else if (index >= 0 && index < entry->highlights.size()) {
+            highlights << entry->highlights[index];
+        }
+    }
+    copyText(m_book->notesMarkdown(highlights, bookmarks));
 }
 
 bool Backend::canLookUp() const {
