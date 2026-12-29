@@ -9,7 +9,7 @@
 > - A search bar stays at the foot of the Calibre library: click it, or press `/`, and type.
 > - Searching the library also finds series by name.
 >
-> Offered to the original project in [pull request #23](https://github.com/yamz8/omaread/pull/23). To install this version, clone this repository and follow [Building](#building).
+> Offered to the original project in [pull request #23](https://github.com/yamz8/omaread/pull/23). To install this version, see [Installing](#installing).
 
 ![The library: classics standing on a two-shelf bookcase, each spine in its cover's colors](docs/library.png)
 
@@ -24,6 +24,38 @@ omaread open book.epub
 There is one Omaread window. Opening another book, from a terminal or a file manager, brings that window forward with the book in it.
 
 If you're writing a note, the new book waits until you keep the note with `Ctrl+Enter` or cancel with `Esc`.
+
+## Installing
+
+These steps install this fork, with the Calibre library, on [Omarchy](https://omarchy.org) or another up-to-date Arch Linux, on an ordinary (x86_64) PC.
+
+1. **Bring your system up to date.** On Omarchy, choose Update in the Omarchy menu, or run `omarchy update`.
+
+2. **Download the package.**
+
+   ```sh
+   curl -fLO https://github.com/The-Cryptosquid/omaread/releases/latest/download/omaread-calibre-x86_64.pkg.tar.zst
+   ```
+
+3. **Install it.** This asks for your password, and brings in anything Omaread needs.
+
+   ```sh
+   sudo pacman -U omaread-calibre-x86_64.pkg.tar.zst
+   ```
+
+4. **Open Omaread** from the app launcher. If you use Calibre, click **Calibre** in the top-right corner to see its books.
+
+**To update,** do the same again: it doesn't update by itself. New versions are on the [Releases page](https://github.com/The-Cryptosquid/omaread/releases). Your library, places and notes are kept.
+
+**To remove it,** run `sudo pacman -R omaread-calibre`. Your library, places and notes stay in `~/.local/state/omaread`, and your books are never touched.
+
+**If something goes wrong**
+
+- *pacman can't satisfy a `qt6-base` version:* your system is older than the package. Update it (step 1) and try again.
+- *`omaread-calibre` and `omaread` are in conflict:* you have the original Omaread installed. Answer yes to replace it; your library is kept.
+- *An older version still opens:* you once built it yourself into `~/.local`, which comes first. Remove that copy: `rm ~/.local/bin/omaread ~/.local/share/applications/omaread.desktop`.
+
+To check the download, put [`SHA256SUMS`](https://github.com/The-Cryptosquid/omaread/releases/latest/download/SHA256SUMS) beside it and run `sha256sum -c SHA256SUMS`. For other computers, or to build it yourself, see [Building](#building).
 
 ## Reading
 
@@ -149,6 +181,8 @@ bin/build    # cmake into build/
 bin/test     # build, then run the tests offscreen
 cmake --install build --prefix ~/.local   # put it in the app launcher
 ```
+
+Or build the released version as a package, which pacman can update and remove: `cd packaging && makepkg -si`.
 
 ## Translations
 

@@ -1,0 +1,37 @@
+# Maintainer: The-Cryptosquid <thecryptosquid@proton.me>
+# Omaread with a Calibre library, a fork of https://github.com/yamz8/omaread.
+# `makepkg -si` in this folder builds the tagged release and installs it.
+
+pkgname=omaread-calibre
+_base=0.2.2
+_release=1
+pkgver=$_base.calibre$_release
+pkgrel=1
+pkgdesc="Book reader for Omarchy, with your Calibre library: EPUBs, comics and PDFs"
+arch=('x86_64' 'aarch64')
+url="https://github.com/The-Cryptosquid/omaread"
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'qt6-imageformats' 'poppler-qt6'
+         'libarchive' 'xdg-desktop-portal' 'hicolor-icon-theme')
+makedepends=('git' 'cmake')
+# It is Omaread, so it can't stand beside another.
+provides=("omaread=$_base")
+conflicts=('omaread')
+options=('!debug')
+source=("omaread::git+$url.git#tag=v$_base-calibre$_release")
+sha256sums=('SKIP')
+
+build() {
+  cmake -S omaread -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build --target omaread
+}
+
+package() {
+  # A program built with one Qt doesn't start with an older one: said by
+  # pacman, before it's installed.
+  local qt=$(pacman -Q qt6-base | sed -E 's/^[^ ]+ ([0-9]+\.[0-9]+).*/\1/')
+  depends+=("qt6-base>=$qt" "qt6-declarative>=$qt")
+
+  DESTDIR="$pkgdir" cmake --install build
+  mv "$pkgdir/usr/share/licenses/omaread" "$pkgdir/usr/share/licenses/$pkgname"
+}
