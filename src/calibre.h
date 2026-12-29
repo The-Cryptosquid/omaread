@@ -4,6 +4,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 
 // A calibre library, read from its own database as calibre left it. Its
@@ -18,6 +19,8 @@ public:
         QString uuid;
         // The one format of it Omaread reads best.
         QString path, title, author, series;
+        // Every format of it there that Omaread reads, the best first.
+        QStringList files;
         double seriesIndex = 0;
         // When it was added to calibre, in milliseconds.
         qint64 added = 0;

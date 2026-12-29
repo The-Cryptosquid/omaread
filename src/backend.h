@@ -39,6 +39,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool calibreFailed READ calibreFailed NOTIFY calibreChanged)
     // How they are shown: as a "grid" of covers or a "list". A bookcase draws
     // every spine it holds, too many for a library of thousands.
+    // Whether one was chosen by hand.
+    Q_PROPERTY(bool calibreChosen READ calibreChosen NOTIFY calibreChanged)
     Q_PROPERTY(QString calibreView READ calibreView WRITE setCalibreView NOTIFY settingsChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
@@ -195,8 +197,9 @@ public:
     QString calibreFolder() const { return m_calibre.folder(); }
     bool calibreLoading() const { return m_calibre.loading(); }
     bool calibreFailed() const { return m_calibre.failed(); }
-    // A library chosen, in place of the one calibre opens.
-    void setCalibreFolder(const QString &folder);
+    bool calibreChosen() const { return !m_calibreChosen.isEmpty(); }
+    // A library chosen, in place of the one calibre opens; empty for that one.
+    Q_INVOKABLE void setCalibreFolder(const QString &folder);
     QString calibreView() const { return m_calibreView; }
     void setCalibreView(const QString &view) { setChoice(&m_calibreView, view, {"grid", "list"}); }
     bool loading() const { return m_loading; }
@@ -553,6 +556,8 @@ private:
         // Opened from calibre: its name there, by which it's found again
         // when calibre moves its file, and is called what calibre calls it.
         QString calibre = {};
+        // Where calibre has moved it, only while the library follows it there.
+        QString calibrePath = {};
         // How far it's been read, 0 to 1, as the library shows it.
         double read() const;
     };
@@ -669,7 +674,10 @@ private:
     QString m_calibreView = "grid";
     mutable QVariantList m_calibreListed;
     mutable bool m_calibreListedValid = false;
+    bool m_readsCalibreSettings = false;
+    QString usualCalibreFolder() const;
     void followCalibre();
+    void seekMoved();
     // Watched folders.
     QStringList m_folders;
     QFileSystemWatcher m_watcher;

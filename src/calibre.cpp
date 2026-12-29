@@ -8,10 +8,13 @@
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStringList>
+#include <QTemporaryDir>
+#include <QThread>
 #include <QtConcurrent>
 
 #include <algorithm>
@@ -28,24 +31,37 @@ QString databaseOf(const QString &folder) {
 }
 
 QString stampOf(const QString &folder) {
-    const QFileInfo info(databaseOf(folder));
-    return QString::number(info.size()) + ':' + QString::number(info.lastModified().toMSecsSinceEpoch());
+    QString stamp;
+    for (const char *part : {"", "-wal"}) {
+        const QFileInfo info(databaseOf(folder) + part);
+        // An empty log says nothing the database doesn't.
+        if (info.size() > 0)
+            stamp += QString("%1:%2 ").arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch());
+    }
+    return stamp;
 }
 
-bool readFrom(const QSqlDatabase &database, const QString &folder, QList<Calibre::Item> *items) {
+// A book as the database has it, before its files are looked at.
+struct Row {
+    Calibre::Item item;
+    // Its folder in the library, and its files there, the best first.
+    QString directory;
+    QStringList names;
+    bool hasCover = false;
+};
+
+bool readFrom(const QSqlDatabase &database, QList<Row> *rows) {
     QSqlQuery query(database);
     query.setForwardOnly(true);
 
-    // Each book's file: the best of its formats, by its place in the list.
-    QHash<int, std::pair<qsizetype, QString>> files;
+    // Each book's files, by the place of their formats in the list.
+    QHash<int, QMap<qsizetype, QString>> files;
     if (!query.exec("SELECT book, format, name FROM data"))
         return false;
     while (query.next()) {
         const QString format = query.value(1).toString().toUpper();
-        const qsizetype rank = formats.indexOf(format);
-        const int book = query.value(0).toInt();
-        if (rank >= 0 && (!files.contains(book) || rank < files.value(book).first))
-            files.insert(book, {rank, query.value(2).toString() + '.' + format.toLower()});
+        if (const qsizetype rank = formats.indexOf(format); rank >= 0)
+            files[query.value(0).toInt()].insert(rank, query.value(2).toString() + '.' + format.toLower());
     }
 
     // Its authors, in the order calibre names them. Calibre keeps a comma in
@@ -69,31 +85,95 @@ bool readFrom(const QSqlDatabase &database, const QString &folder, QList<Calibre
         const auto file = files.constFind(id);
         if (file == files.cend())
             continue;
-        const QString directory = folder + '/' + query.value(3).toString();
-        Calibre::Item item;
+        Row row;
+        row.directory = query.value(3).toString();
+        row.names = file->values();
+        row.hasCover = query.value(5).toBool();
+        Calibre::Item &item = row.item;
         item.uuid = query.value(1).toString();
-        item.path = directory + '/' + file->second;
         item.title = query.value(2).toString();
         // What calibre calls a book whose author it wasn't told.
         item.author = authors.value(id) == QStringList{"Unknown"} ? QString() : authors.value(id).join(" & ");
         item.series = series.value(id);
         item.seriesIndex = item.series.isEmpty() ? 0 : query.value(4).toDouble();
         item.added = std::max(0LL, query.value(6).toLongLong()) * 1000;
-        const QFileInfo info(item.path);
-        item.exists = info.exists();
-        item.size = info.size();
-        if (query.value(5).toBool()) {
-            const QString cover = directory + "/cover.jpg";
+        rows->append(row);
+    }
+    // A query cut short by an error ends as one that is done.
+    return !query.lastError().isValid();
+}
+
+// Whether a file the database names is in the library, links followed: a
+// database can come from anywhere, and name any file.
+bool isInside(const QString &root, const QString &folder, const QString &path) {
+    const QString real = QFileInfo(path).canonicalFilePath();
+    return real.isEmpty() ? path.startsWith(folder + '/') : real.startsWith(root + '/');
+}
+
+// The books' files and covers as they are on the disk.
+QList<Calibre::Item> lookAt(const QList<Row> &rows, const QString &given) {
+    const QString folder = QDir::cleanPath(given), root = QFileInfo(folder).canonicalFilePath();
+    QList<Calibre::Item> items;
+    items.reserve(rows.size());
+    for (const Row &row : rows) {
+        Calibre::Item item = row.item;
+        const QString directory = folder + '/' + row.directory + '/';
+        for (const QString &name : row.names) {
+            const QString path = QDir::cleanPath(directory + name);
+            if (!isInside(root, folder, path))
+                continue;
+            if (item.path.isEmpty())
+                item.path = path;
+            if (QFileInfo::exists(path))
+                item.files << path;
+        }
+        if (item.path.isEmpty())
+            continue;
+        if (!item.files.isEmpty())
+            item.path = item.files.first();
+        item.exists = !item.files.isEmpty();
+        item.size = QFileInfo(item.path).size();
+        if (const QString cover = QDir::cleanPath(directory + "cover.jpg"); row.hasCover && isInside(root, folder, cover)) {
             const QSize size = QImageReader(cover).size();
             if (size.isValid() && size.height() > 0) {
                 item.cover = cover;
                 item.aspect = double(size.width()) / size.height();
             }
         }
-        items->append(item);
+        items << item;
     }
-    // A query cut short by an error ends as one that is done.
-    return !query.lastError().isValid();
+    return items;
+}
+
+// Whether a database keeps a log of what's written beside it, as its header
+// says. SQLite makes files next to such a one even to read it.
+bool keepsLog(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) && file.seek(18) && file.read(2) == QByteArray("\x02\x02");
+}
+
+// Such a database and its log, copied to be read elsewhere. False when they
+// never held still for it.
+bool copyWithLog(const QString &from, const QString &to) {
+    const auto stamp = [&] {
+        QString all;
+        for (const char *part : {"", "-wal"}) {
+            const QFileInfo info(from + part);
+            all += QString("%1:%2 ").arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch());
+        }
+        return all;
+    };
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (attempt > 0)
+            QThread::msleep(200);
+        QFile::remove(to);
+        QFile::remove(to + "-wal");
+        const QString before = stamp();
+        const bool copied = QFile::copy(from, to) && (!QFileInfo::exists(from + "-wal") || QFile::copy(from + "-wal", to + "-wal"));
+        if (copied && stamp() == before)
+            return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -134,15 +214,26 @@ bool Calibre::read(const QString &folder, QList<Item> *items) {
     static std::atomic_int next = 0;
     const QString name = "calibre-" + QString::number(++next);
     bool done = false;
+    QString path = databaseOf(folder);
+    QTemporaryDir copy;
+    if (keepsLog(path)) {
+        if (!copy.isValid() || !copyWithLog(path, copy.filePath("metadata.db")))
+            return false;
+        path = copy.filePath("metadata.db");
+    }
+    QList<Row> rows;
     {
         QSqlDatabase database = QSqlDatabase::addDatabase("QSQLITE", name);
-        database.setDatabaseName(databaseOf(folder));
+        database.setDatabaseName(path);
         // Never written, nor made where there is none; and calibre, saving
         // as it's read, is waited for.
         database.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=3000");
-        done = database.open() && readFrom(database, folder, items);
+        done = database.open() && readFrom(database, &rows);
     }
     QSqlDatabase::removeDatabase(name);
+    // Only now, with the database let go: a slow disk mustn't keep calibre
+    // from saving.
+    *items = lookAt(rows, folder);
     return done;
 }
 
@@ -173,7 +264,7 @@ void Calibre::load() {
 // place; and the database, written where it is.
 void Calibre::watch() {
     const QStringList watched = m_watcher.files() + m_watcher.directories();
-    for (const QString &path : {m_folder, databaseOf(m_folder)})
+    for (const QString &path : {m_folder, databaseOf(m_folder), databaseOf(m_folder) + "-wal"})
         if (!watched.contains(path) && QFileInfo::exists(path))
             m_watcher.addPath(path);
 }
