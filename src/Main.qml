@@ -686,7 +686,8 @@ ApplicationWindow {
         setSort(sorts[(sorts.indexOf(backend.librarySort) + 1) % sorts.length])
     }
     // The library's find bar, called up by / and put away by Escape, with
-    // the words in it, or by opening a book.
+    // the words in it, or by opening a book. Over calibre's books it's
+    // always there, and these only give it the keys and take them back.
     property bool searchOpen: false
     function closeShelfFind() {
         shelfSearch.text = ""
@@ -2363,7 +2364,8 @@ ApplicationWindow {
                 // Searching the library, as a book is searched, and which books
                 // and in what order: / brings the bar up along the foot, the shelf
                 // narrows as words are typed or a filter is chosen, Enter opens
-                // the book chosen, Escape puts the bar away.
+                // the book chosen, Escape puts the bar away. Under calibre's
+                // books, often many, it stays, a click from searching them.
                 Rectangle {
                     id: shelfFindBar
                     objectName: "shelfFindBar"
@@ -2371,7 +2373,7 @@ ApplicationWindow {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: shelfFindRow.implicitHeight + 16
-                    visible: win.books.length > 0 && (win.searchOpen || shelfSearch.text !== "" || sortMenu.visible)
+                    visible: win.books.length > 0 && (win.calibreShown || win.searchOpen || shelfSearch.text !== "" || sortMenu.visible)
                     color: win.panel
                     // Over the lowest shelf, it casts a little shadow up the books.
                     Rectangle {
@@ -2570,7 +2572,10 @@ ApplicationWindow {
                                         onTriggered: { win.toggleType(modelData); checked = Qt.binding(() => win.shownTypes.includes(modelData)) }
                                     }
                                 }
-                                onClosed: shelfSearch.forceActiveFocus()
+                                // Back to the words being typed, or, where the bar is
+                                // there without a search, to the books.
+                                onClosed: win.searchOpen || shelfSearch.text !== "" ? shelfSearch.forceActiveFocus()
+                                                                                    : library.forceActiveFocus()
                             }
                         }
                     }
