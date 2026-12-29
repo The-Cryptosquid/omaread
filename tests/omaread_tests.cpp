@@ -5865,6 +5865,81 @@ private slots:
         QVERIFY(!Calibre::read(empty.path(), &items));
     }
 
+    void calibreStaysInItsFolder() {
+        // A database can name any file: one outside the library, straight or
+        // by a link, isn't listed, nor is a cover there shown.
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("library");
+        QVERIFY(QDir().mkpath(folder) && QDir().mkpath(dir.filePath("outside")) && QDir().mkpath(dir.filePath("library-2")));
+        QVERIFY(writeCalibre(folder));
+        QVERIFY(write(dir.filePath("outside/secret.txt"), "Secret.\n") && write(dir.filePath("library-2/secret.txt"), "Secret.\n"));
+        QVERIFY(QFile::copy(folder + "/Ann Lee/River (1)/cover.jpg", dir.filePath("outside/cover.jpg")));
+        const auto titles = [&] {
+            QList<Calibre::Item> items;
+            QStringList out;
+            if (Calibre::read(folder, &items))
+                for (const Calibre::Item &item : items)
+                    out << item.title;
+            return out;
+        };
+        QCOMPARE(titles(), QStringList({"The River", "Second", "First"}));
+        QVERIFY(calibreRuns(folder, {"UPDATE books SET path = '../outside' WHERE id = 2", "UPDATE data SET name = 'secret' WHERE book = 2"}));
+        QCOMPARE(titles(), QStringList({"The River", "First"}));
+        // Another folder whose name only begins as the library's does.
+        QVERIFY(calibreRuns(folder, {"UPDATE books SET path = '../library-2' WHERE id = 2"}));
+        QCOMPARE(titles(), QStringList({"The River", "First"}));
+        QVERIFY(calibreRuns(folder, {"UPDATE books SET path = 'Bo' WHERE id = 2", "UPDATE data SET name = '../../outside/secret' WHERE book = 2"}));
+        QCOMPARE(titles(), QStringList({"The River", "First"}));
+        QVERIFY(QFile::link(dir.filePath("outside"), folder + "/Linked"));
+        QVERIFY(calibreRuns(folder, {"UPDATE books SET path = 'Linked' WHERE id = 2", "UPDATE data SET name = 'secret' WHERE book = 2"}));
+        QCOMPARE(titles(), QStringList({"The River", "First"}));
+        QVERIFY(QFile::remove(folder + "/Ann Lee/River (1)/cover.jpg"));
+        QVERIFY(QFile::link(dir.filePath("outside/cover.jpg"), folder + "/Ann Lee/River (1)/cover.jpg"));
+        QList<Calibre::Item> items;
+        QVERIFY(Calibre::read(folder, &items));
+        QVERIFY(items[0].cover.isEmpty());
+        // The library itself reached by a link is as good as any.
+        QVERIFY(QFile::link(folder, dir.filePath("link")));
+        QVERIFY(Calibre::read(dir.filePath("link"), &items));
+        QCOMPARE(items.size(), 2);
+        QCOMPARE(items[0].path, dir.filePath("link/Ann Lee/River (1)/River - Ann Lee.md"));
+    }
+
+    void calibreLeavesALogAlone() {
+        // A database that keeps a log is read, with what's only in the log
+        // so far, and no file is made or changed beside it.
+        QTemporaryDir folder;
+        QVERIFY(writeCalibre(folder.path()));
+        const auto state = [&] {
+            QStringList all;
+            for (const QFileInfo &info : QDir(folder.path()).entryInfoList(QDir::Files | QDir::Hidden, QDir::Name))
+                all << info.fileName() + QString::number(info.size()) + info.lastModified().toString(Qt::ISODateWithMs);
+            return all;
+        };
+        const auto first = [&] {
+            QList<Calibre::Item> items;
+            return Calibre::read(folder.path(), &items) && !items.isEmpty() ? items[0].title : QString();
+        };
+        {
+            QSqlDatabase database = QSqlDatabase::addDatabase("QSQLITE", "calibre-log");
+            database.setDatabaseName(folder.filePath("metadata.db"));
+            QVERIFY(database.open());
+            QSqlQuery query(database);
+            QVERIFY(query.exec("PRAGMA journal_mode=WAL"));
+            query.finish();
+            QVERIFY(query.exec("UPDATE books SET title = 'In the log' WHERE id = 1"));
+            QVERIFY(QFileInfo(folder.filePath("metadata.db-wal")).size() > 0);
+            const QStringList before = state();
+            QCOMPARE(first(), QString("In the log"));
+            QCOMPARE(state(), before);
+        }
+        QSqlDatabase::removeDatabase("calibre-log");
+        QVERIFY(!QFileInfo::exists(folder.filePath("metadata.db-wal")));
+        const QStringList before = state();
+        QCOMPARE(first(), QString("In the log"));
+        QCOMPARE(state(), before);
+    }
+
     void calibreFindsTheLibraryItOpens() {
         QTemporaryDir config, folder;
         QVERIFY(writeCalibre(folder.path()));
@@ -5947,6 +6022,90 @@ private slots:
         QCOMPARE(backend.calibreBooks().size(), 3);
     }
 
+    void backendKeepsPlacesWhenCalibreAddsAFormat() {
+        // Read as text, then converted to a better format, then renamed: the
+        // book goes on in the one its bookmark is in.
+        QTemporaryDir state, folder;
+        FakePicker picker;
+        QVERIFY(writeCalibre(folder.path()));
+        const QString text = folder.filePath("Bo/Second (2)/Second - Bo.txt");
+        Backend backend(state.path(), &picker);
+        backend.setCalibreFolder(folder.path());
+        backend.readCalibre();
+        QTRY_COMPARE(backend.calibreBooks().size(), 3);
+        backend.openFile(text);
+        QTRY_VERIFY(backend.isOpen());
+        backend.toggleBookmark(0, 0.0, "The second");
+        backend.close();
+        QVERIFY(write(folder.filePath("Bo/Second (2)/Second - Bo.md"), "# Second\nThe second.\n"));
+        QVERIFY(calibreRuns(folder.path(), {"INSERT INTO data (book, format, name) VALUES (2, 'MD', 'Second - Bo')",
+                                            "UPDATE books SET title = 'Second, converted' WHERE id = 2"}));
+        QTRY_VERIFY(!titled(backend.calibreBooks(), "Second, converted").isEmpty());
+        QVariantMap listed = titled(backend.calibreBooks(), "Second, converted");
+        QCOMPARE(listed.value("path").toString(), text);
+        QVERIFY(listed.value("started").toBool());
+        QCOMPARE(listed.value("marks").toInt(), 1);
+        QVERIFY(QDir(folder.path()).rename("Bo/Second (2)", "Bo/Next (2)"));
+        for (const QString suffix : {"txt", "md"})
+            QVERIFY(QFile::rename(folder.filePath("Bo/Next (2)/Second - Bo." + suffix), folder.filePath("Bo/Next (2)/Next - Bo." + suffix)));
+        QVERIFY(calibreRuns(folder.path(), {"UPDATE books SET title = 'Next', path = 'Bo/Next (2)' WHERE id = 2",
+                                            "UPDATE data SET name = 'Next - Bo' WHERE book = 2"}));
+        const QString moved = folder.filePath("Bo/Next (2)/Next - Bo.txt");
+        QTRY_COMPARE(titled(backend.library(), "Next").value("path").toString(), moved);
+        QCOMPARE(backend.library().size(), 1);
+        listed = titled(backend.calibreBooks(), "Next");
+        QCOMPARE(listed.value("path").toString(), moved);
+        QCOMPARE(listed.value("marks").toInt(), 1);
+        // One not begun opens in its best format still.
+        QCOMPARE(titled(backend.calibreBooks(), "The River").value("fileName").toString(), QString("River - Ann Lee.md"));
+    }
+
+    void backendKeepsPlacesInAWatchedCalibreFolder() {
+        // The library is in a watched folder too, whose scan finds a renamed
+        // book as a new one first: there's one book after, with its bookmark.
+        QTemporaryDir state, folder;
+        FakePicker picker;
+        QVERIFY(writeCalibre(folder.path()));
+        const auto rename = [&](const QString &from, const QString &to) {
+            return QDir(folder.path()).rename(QString("Bo/%1 (3)").arg(from), QString("Bo/%1 (3)").arg(to))
+                && QFile::rename(folder.filePath(QString("Bo/%1 (3)/%2 - Bo.txt").arg(to, from)),
+                                 folder.filePath(QString("Bo/%1 (3)/%1 - Bo.txt").arg(to)))
+                && calibreRuns(folder.path(), {QString("UPDATE books SET title = '%1', path = 'Bo/%1 (3)' WHERE id = 3").arg(to),
+                                               QString("UPDATE data SET name = '%1 - Bo' WHERE book = 3").arg(to)});
+        };
+        const auto check = [&](Backend &backend, const QString &title) {
+            const QString path = folder.filePath(QString("Bo/%1 (3)/%1 - Bo.txt").arg(title));
+            QTRY_COMPARE(titled(backend.library(), title).value("marks").toInt(), 1);
+            QCOMPARE(titled(backend.library(), title).value("path").toString(), path);
+            int there = 0, gone = 0;
+            for (const QVariant &book : backend.library()) {
+                there += book.toMap().value("path").toString() == path;
+                gone += !book.toMap().value("exists").toBool();
+            }
+            QCOMPARE(there, 1);
+            QCOMPARE(gone, 0);
+        };
+        {
+            Backend backend(state.path(), &picker);
+            backend.setCalibreFolder(folder.path());
+            backend.setFolders({folder.path()});
+            backend.readCalibre();
+            QTRY_COMPARE(backend.calibreBooks().size(), 3);
+            backend.openFile(folder.filePath("Bo/First (3)/First - Bo.txt"));
+            QTRY_VERIFY(backend.isOpen());
+            backend.toggleBookmark(0, 0.0, "The first");
+            backend.close();
+            // While Omaread runs, the scan coming first.
+            QVERIFY(rename("First", "Begun"));
+            backend.setFolders({folder.path()});
+            check(backend, "Begun");
+        }
+        // And while it's closed.
+        QVERIFY(rename("Begun", "Origin"));
+        Backend backend(state.path(), &picker);
+        check(backend, "Origin");
+    }
+
     void windowShowsTheCalibreLibrary() {
         QTemporaryDir dir, books, folder;
         Translator translator(dir.path() + "/language");
@@ -5982,6 +6141,16 @@ private slots:
         QTest::keyClick(window, Qt::Key_Right);
         QTest::keyClick(window, Qt::Key_Right);
         QCOMPARE(bookcase->property("currentIndex").toInt(), 2);
+
+        // The bookcase has the whole window, with no switch, until calibre's
+        // books have been shown, even with a library known.
+        auto *sides = window->findChild<QQuickItem *>("librarySwitch");
+        QVERIFY(sides && !sides->isVisible());
+        backend.setCalibreFolder(folder.path());
+        QVERIFY(!sides->isVisible());
+        QCOMPARE(bookcase->mapToScene(QPointF(0, 0)).y(), 0.0);
+        backend.setCalibreFolder({});
+        QCOMPARE(backend.calibreFolder(), QString());
 
         // Without one known, C asks for it; chosen, it's shown, as covers.
         QTest::keyClick(window, Qt::Key_C);
@@ -6032,8 +6201,13 @@ private slots:
         QVERIFY(bookcase->isVisible());
         QCOMPARE(bookcase->property("currentIndex").toInt(), 2);
         QCOMPARE(picker.directoriesAsked, 1);
+        // The switch stands above the books, not over them.
+        QVERIFY(sides->isVisible());
+        QTRY_VERIFY(bookcase->mapToScene(QPointF(0, 0)).y() >= sides->mapToScene(QPointF(0, sides->height())).y());
+        if (qEnvironmentVariableIsSet("OMAREAD_GRAB"))
+            window->grabWindow().save(qEnvironmentVariable("OMAREAD_GRAB"));
 
-        // The switch does the same by mouse, over the bookcase and the covers,
+        // The switch does the same by mouse, by the bookcase and the covers,
         // and leaves the keys to the library.
         const auto click = [&](const char *side) {
             auto *at = item(window->contentItem(), side);
@@ -6048,6 +6222,22 @@ private slots:
         QVERIFY(bookcase->isVisible() && !backend.isOpen());
         QTest::keyClick(window, Qt::Key_C);
         QVERIFY(window->property("calibreShown").toBool());
+        // One of the library's own, opened from here, closes as a book does.
+        backend.openFile(books.filePath("own1.md"));
+        QTRY_VERIFY(backend.isOpen());
+        auto *opening = window->findChild<QObject *>("opening");
+        QTRY_VERIFY(window->property("reading").toBool());
+        backend.setTransition("slide");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(opening->property("running").toBool());
+        QTRY_VERIFY(!backend.isOpen() && !opening->property("running").toBool());
+        // The library chosen by hand let go: with none of calibre's own, the
+        // reader's is shown.
+        QVERIFY(backend.calibreChosen());
+        auto *usual = window->findChild<QObject *>("usualCalibreItem");
+        QVERIFY(usual && QMetaObject::invokeMethod(usual, "triggered"));
+        QVERIFY(!backend.calibreChosen() && !window->property("calibreShown").toBool());
+        QVERIFY(!sides->isVisible());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 

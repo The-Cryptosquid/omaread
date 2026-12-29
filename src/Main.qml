@@ -1510,7 +1510,8 @@ ApplicationWindow {
     // change at once.
     function closeBook() {
         const path = backend.path
-        const book = books.find(b => b.path === path)
+        // One of the library's own, opened while calibre's are shown, too.
+        const book = books.find(b => b.path === path) || backend.library.find(b => b.path === path)
         if (!book || backend.transition === "none"
                 || !opening.close(book, () => {
                        // The book's place once the library has it again:
@@ -1756,7 +1757,9 @@ ApplicationWindow {
                 ColumnLayout {
                     id: libraryColumn
                     anchors.fill: parent
-                    anchors.topMargin: parent.cased ? 0 : 40
+                    // The bookcase goes to the window's top, or, with the two
+                    // libraries to switch between, stands under the switch.
+                    anchors.topMargin: !parent.cased ? 40 : librarySwitch.visible ? librarySwitch.height + 16 : 0
                     anchors.bottomMargin: parent.cased ? 0 : 16 + (shelfFindBar.visible ? shelfFindBar.height : 0)
                     anchors.leftMargin: parent.cased ? 0 : Math.max(24, (parent.width - 1080) / 2)
                     anchors.rightMargin: anchors.leftMargin
@@ -2273,6 +2276,19 @@ ApplicationWindow {
                                 onTriggered: backend.pickCalibre()
                             }
                             MenuItem {
+                                objectName: "usualCalibreItem"
+                                text: qsTr("Use the library Calibre opens")
+                                visible: win.calibreShown && backend.calibreChosen
+                                height: visible ? implicitHeight : 0
+                                onTriggered: {
+                                    backend.setCalibreFolder("")
+                                    if (backend.calibreFolder !== "")
+                                        backend.readCalibre()
+                                    else
+                                        win.showCalibre(false)
+                                }
+                            }
+                            MenuItem {
                                 text: qsTr("Open a book…")
                                 onTriggered: backend.pickFile()
                             }
@@ -2329,7 +2345,9 @@ ApplicationWindow {
                     }
                 }
 
-                // At the heading's end, or over the bookcase's corner.
+                // At the heading's end. The bookcase has none, and makes room
+                // for it only once calibre's books have been shown: until then,
+                // or for who never uses calibre, it's all books.
                 LibrarySwitch {
                     id: librarySwitch
                     objectName: "librarySwitch"
@@ -2337,8 +2355,8 @@ ApplicationWindow {
                     anchors.right: parent.right
                     anchors.rightMargin: cased ? 20 : Math.max(24, (parent.width - 1080) / 2)
                     anchors.top: parent.top
-                    anchors.topMargin: cased ? 12 : 40 + Math.round((titleRow.height - height) / 2)
-                    visible: backend.calibreFolder !== ""
+                    anchors.topMargin: cased ? 8 : 40 + Math.round((titleRow.height - height) / 2)
+                    visible: backend.calibreFolder !== "" && (!cased || backend.calibreUsed)
                     enabled: win.browsing || shelfSearch.activeFocus
                 }
 

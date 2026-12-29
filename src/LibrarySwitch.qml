@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 
 // The two libraries side by side, the one on show filled in: a click on
-// either shows it, as C does. Over the bookcase too, which has no heading.
+// either shows it, as C does.
 Rectangle {
     id: control
 
