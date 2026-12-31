@@ -39,8 +39,10 @@ class Backend : public QObject {
     Q_PROPERTY(bool calibreFailed READ calibreFailed NOTIFY calibreChanged)
     // How they are shown: as a "grid" of covers or a "list". A bookcase draws
     // every spine it holds, too many for a library of thousands.
-    // Whether one was chosen by hand.
+    // Whether one was chosen by hand, and whether calibre's books have ever
+    // been shown.
     Q_PROPERTY(bool calibreChosen READ calibreChosen NOTIFY calibreChanged)
+    Q_PROPERTY(bool calibreUsed READ calibreUsed NOTIFY settingsChanged)
     Q_PROPERTY(QString calibreView READ calibreView WRITE setCalibreView NOTIFY settingsChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
@@ -198,6 +200,7 @@ public:
     bool calibreLoading() const { return m_calibre.loading(); }
     bool calibreFailed() const { return m_calibre.failed(); }
     bool calibreChosen() const { return !m_calibreChosen.isEmpty(); }
+    bool calibreUsed() const { return m_calibreUsed; }
     // A library chosen, in place of the one calibre opens; empty for that one.
     Q_INVOKABLE void setCalibreFolder(const QString &folder);
     QString calibreView() const { return m_calibreView; }
@@ -356,7 +359,7 @@ public:
     Q_INVOKABLE void forget(int index);
     Q_INVOKABLE void pickFile();
     // Reads the calibre library, the first time it's shown.
-    Q_INVOKABLE void readCalibre() { m_calibre.load(); }
+    Q_INVOKABLE void readCalibre();
     Q_INVOKABLE void pickCalibre();
     Q_INVOKABLE void close();
     Q_INVOKABLE void goTo(int section, double position = 0);
@@ -560,6 +563,9 @@ private:
         QString calibrePath = {};
         // How far it's been read, 0 to 1, as the library shows it.
         double read() const;
+        // Takes on the notes, and the place if it's further, of an entry
+        // for the same book where its file was before.
+        void takeFrom(const Entry &old);
     };
     struct Loaded {
         std::shared_ptr<Book> book;
@@ -674,6 +680,7 @@ private:
     QString m_calibreView = "grid";
     mutable QVariantList m_calibreListed;
     mutable bool m_calibreListedValid = false;
+    bool m_calibreUsed = false;
     bool m_readsCalibreSettings = false;
     QString usualCalibreFolder() const;
     void followCalibre();

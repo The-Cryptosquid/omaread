@@ -2347,7 +2347,8 @@ ApplicationWindow {
                 }
 
                 // At the heading's end. The bookcase has none, and makes room
-                // for it above the books; without a calibre library it's all books.
+                // for it only once calibre's books have been shown: until then,
+                // or for who never uses calibre, it's all books.
                 LibrarySwitch {
                     id: librarySwitch
                     objectName: "librarySwitch"
@@ -2356,7 +2357,7 @@ ApplicationWindow {
                     anchors.rightMargin: cased ? 20 : Math.max(24, (parent.width - 1080) / 2)
                     anchors.top: parent.top
                     anchors.topMargin: cased ? 8 : 40 + Math.round((titleRow.height - height) / 2)
-                    visible: backend.calibreFolder !== ""
+                    visible: backend.calibreFolder !== "" && (!cased || backend.calibreUsed)
                     enabled: win.browsing || shelfSearch.activeFocus
                 }
 

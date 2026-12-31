@@ -214,6 +214,7 @@ bool Backend::readState() {
             m_folders << folder.toString();
     }
     m_calibreChosen = state.value("calibreFolder").toString();
+    m_calibreUsed = state.value("calibreUsed").toBool();
     if (state.value("calibreView").toString() == "list")
         m_calibreView = "list";
     for (const QJsonValue &value : state.value("books").toArray()) {
@@ -317,7 +318,7 @@ void Backend::save() {
              return days;
          }()}, {"librarySort", m_librarySort}, {"libraryFilter", m_libraryFilter},
         {"libraryHidden", QJsonArray::fromStringList(m_libraryHidden)}, {"spineStyle", m_spineStyle}, {"shelfHeight", m_shelfHeight},
-        {"calibreFolder", m_calibreChosen}, {"calibreView", m_calibreView},
+        {"calibreFolder", m_calibreChosen}, {"calibreView", m_calibreView}, {"calibreUsed", m_calibreUsed},
         {"books", books}};
     QDir().mkpath(QFileInfo(m_stateFile).path());
     // Atomic, so a crash mid-write never loses the whole library.
@@ -378,6 +379,47 @@ double Backend::Entry::read() const {
                       : kind == "pdf" || kind == "comic" ? double(section + 1) / sections
                                                          : (section + position) / sections;
     return finished ? 1.0 : std::clamp(part, 0.0, 1.0);
+}
+
+void Backend::Entry::takeFrom(const Entry &old) {
+    for (const Bookmark &mark : old.bookmarks)
+        if (std::none_of(bookmarks.cbegin(), bookmarks.cend(), [&](const Bookmark &own) {
+                return own.section == mark.section && qAbs(own.position - mark.position) < 0.0001;
+            }))
+            bookmarks << mark;
+    std::sort(bookmarks.begin(), bookmarks.end(), [](const Bookmark &a, const Bookmark &b) {
+        return std::tie(a.section, a.position) < std::tie(b.section, b.position);
+    });
+    for (const Highlight &mark : old.highlights) {
+        const auto same = std::find_if(highlights.begin(), highlights.end(), [&](const Highlight &own) {
+            return own.section == mark.section && own.start == mark.start && own.end == mark.end && own.area == mark.area;
+        });
+        if (same == highlights.end())
+            highlights << mark;
+        else if (same->note.trimmed().isEmpty())
+            same->note = mark.note;
+        else if (!mark.note.trimmed().isEmpty() && mark.note != same->note)
+            same->note = mark.note + "\n\n" + same->note;
+    }
+    // As they're kept when they are made: a page's by where they are on it.
+    std::stable_sort(highlights.begin(), highlights.end(), [](const Highlight &a, const Highlight &b) {
+        return std::make_tuple(a.section, a.start, a.area.y(), a.area.x())
+             < std::make_tuple(b.section, b.start, b.area.y(), b.area.x());
+    });
+    // The place read furthest.
+    if (old.read() > read()) {
+        section = old.section;
+        sections = old.sections;
+        position = old.position;
+        progress = old.progress;
+    }
+    if (old.finished) {
+        finishedAt = finished && finishedAt > 0 ? std::min(finishedAt, old.finishedAt) : old.finishedAt;
+        finished = true;
+    }
+    if (rightToLeft < 0)
+        rightToLeft = old.rightToLeft;
+    calibre = old.calibre;
 }
 
 QVariantList Backend::calibreBooks() const {
@@ -458,7 +500,8 @@ void Backend::followCalibre() {
     for (const Calibre::Item &item : m_calibre.items())
         items.insert(item.uuid, &item);
     bool edited = false;
-    // Found again by a watched folder before calibre said it was the same book.
+    // Found again by a watched folder, or opened where it is now, before
+    // calibre said it was the same book.
     QSet<QString> doubles;
     for (Entry &entry : m_library) {
         const Calibre::Item *item = entry.calibre.isEmpty() ? nullptr : items.value(entry.calibre);
@@ -469,12 +512,11 @@ void Backend::followCalibre() {
             const QString suffix = QFileInfo(entry.path).suffix();
             const auto moved = std::find_if(item->files.cbegin(), item->files.cend(),
                                             [&](const QString &file) { return QFileInfo(file).suffix() == suffix; });
-            const auto there = moved == item->files.cend() ? m_library.cend()
-                : std::find_if(m_library.cbegin(), m_library.cend(), [&](const Entry &other) { return other.path == *moved; });
-            // One opened there since has a place of its own, and is left.
-            const bool onlyFound = there != m_library.cend() && there->opened == 0
+            const auto there = moved == item->files.cend() ? m_library.end()
+                : std::find_if(m_library.begin(), m_library.end(), [&](const Entry &other) { return other.path == *moved; });
+            const bool onlyFound = there != m_library.end() && there->opened == 0
                                    && there->bookmarks.isEmpty() && there->highlights.isEmpty();
-            if (moved != item->files.cend() && (there == m_library.cend() || onlyFound)) {
+            if (moved != item->files.cend() && (there == m_library.end() || onlyFound)) {
                 if (onlyFound) {
                     // It's in the watched folder now, and stays as those do.
                     entry.added = there->added;
@@ -483,6 +525,16 @@ void Backend::followCalibre() {
                 // Renamed after the loop, so the double is told from it.
                 entry.calibrePath = *moved;
                 edited = true;
+            } else if (there != m_library.end() && !(m_book && m_book->path == there->path)) {
+                // One opened there since takes on its notes; one still being
+                // read, once it's closed.
+                there->takeFrom(entry);
+                there->title = item->title;
+                if (!item->author.isEmpty())
+                    there->author = item->author;
+                doubles.insert(entry.path);
+                edited = true;
+                continue;
             }
         }
         const QString author = item->author.isEmpty() ? entry.author : item->author;
@@ -512,6 +564,15 @@ void Backend::seekMoved() {
         m_calibre.load();
         followCalibre();
     }
+}
+
+void Backend::readCalibre() {
+    if (!m_calibreUsed) {
+        m_calibreUsed = true;
+        emit settingsChanged();
+        scheduleSave();
+    }
+    m_calibre.load();
 }
 
 QVariantList Backend::listLibrary() const {

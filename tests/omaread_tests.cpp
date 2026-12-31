@@ -5866,8 +5866,8 @@ private slots:
     }
 
     void calibreStaysInItsFolder() {
-        // A database can name any file: one outside the library, straight or
-        // by a link, isn't listed, nor is a cover there shown.
+        // A database can name any file: one outside the library isn't listed.
+        // A link in the library, as to another disk, is followed.
         QTemporaryDir dir;
         const QString folder = dir.filePath("library");
         QVERIFY(QDir().mkpath(folder) && QDir().mkpath(dir.filePath("outside")) && QDir().mkpath(dir.filePath("library-2")));
@@ -5892,12 +5892,15 @@ private slots:
         QCOMPARE(titles(), QStringList({"The River", "First"}));
         QVERIFY(QFile::link(dir.filePath("outside"), folder + "/Linked"));
         QVERIFY(calibreRuns(folder, {"UPDATE books SET path = 'Linked' WHERE id = 2", "UPDATE data SET name = 'secret' WHERE book = 2"}));
+        QCOMPARE(titles(), QStringList({"The River", "Second", "First"}));
+        // But not back out through it.
+        QVERIFY(calibreRuns(folder, {"UPDATE books SET path = 'Linked/../../outside' WHERE id = 2"}));
         QCOMPARE(titles(), QStringList({"The River", "First"}));
         QVERIFY(QFile::remove(folder + "/Ann Lee/River (1)/cover.jpg"));
         QVERIFY(QFile::link(dir.filePath("outside/cover.jpg"), folder + "/Ann Lee/River (1)/cover.jpg"));
         QList<Calibre::Item> items;
         QVERIFY(Calibre::read(folder, &items));
-        QVERIFY(items[0].cover.isEmpty());
+        QCOMPARE(items[0].cover, folder + "/Ann Lee/River (1)/cover.jpg");
         // The library itself reached by a link is as good as any.
         QVERIFY(QFile::link(folder, dir.filePath("link")));
         QVERIFY(Calibre::read(dir.filePath("link"), &items));
@@ -6106,6 +6109,57 @@ private slots:
         check(backend, "Origin");
     }
 
+    void backendJoinsABookOpenedWhereCalibreMovedIt() {
+        // Renamed in calibre, then opened from its new place before calibre's
+        // library has been read: one book after, with the notes of both.
+        QTemporaryDir state, folder;
+        FakePicker picker;
+        QVERIFY(writeCalibre(folder.path()));
+        {
+            Backend backend(state.path(), &picker);
+            backend.setCalibreFolder(folder.path());
+            backend.readCalibre();
+            QTRY_COMPARE(backend.calibreBooks().size(), 3);
+            backend.openFile(folder.filePath("Bo/First (3)/First - Bo.txt"));
+            QTRY_VERIFY(backend.isOpen());
+            backend.toggleBookmark(0, 0.0, "The first");
+            QVERIFY(backend.addHighlight(0, 3, "The", "yellow") >= 0);
+            backend.setHighlightNote(0, "Old");
+            backend.close();
+        }
+        QVERIFY(QDir(folder.path()).rename("Bo/First (3)", "Bo/Begun (3)"));
+        const QString moved = folder.filePath("Bo/Begun (3)/Begun - Bo.txt");
+        QVERIFY(QFile::rename(folder.filePath("Bo/Begun (3)/First - Bo.txt"), moved));
+        QVERIFY(calibreRuns(folder.path(), {"UPDATE books SET title = 'Begun', path = 'Bo/Begun (3)' WHERE id = 3",
+                                            "UPDATE data SET name = 'Begun - Bo' WHERE book = 3"}));
+        const auto check = [&](Backend &backend) {
+            QCOMPARE(backend.library().size(), 1);
+            const QVariantMap book = titled(backend.library(), "Begun");
+            QCOMPARE(book.value("path").toString(), moved);
+            QCOMPARE(book.value("marks").toInt(), 3);
+        };
+        {
+            Backend backend(state.path(), &picker);
+            backend.openFile(moved);
+            QTRY_VERIFY(backend.isOpen());
+            QVERIFY(backend.addHighlight(0, 3, "The", "yellow") >= 0);
+            backend.setHighlightNote(0, "New");
+            QVERIFY(backend.addHighlight(4, 9, "first", "blue") >= 0);
+            // Left as it is while it's being read.
+            backend.readCalibre();
+            QTRY_COMPARE(backend.calibreBooks().size(), 3);
+            QCOMPARE(backend.library().size(), 2);
+            backend.close();
+            check(backend);
+        }
+        Backend backend(state.path(), &picker);
+        check(backend);
+        backend.openFile(moved);
+        QTRY_VERIFY(backend.isOpen());
+        QCOMPARE(backend.highlights().size(), 2);
+        QCOMPARE(backend.highlights().first().toMap().value("note").toString(), QString("Old\n\nNew"));
+    }
+
     void windowShowsTheCalibreLibrary() {
         QTemporaryDir dir, books, folder;
         Translator translator(dir.path() + "/language");
@@ -6142,17 +6196,14 @@ private slots:
         QTest::keyClick(window, Qt::Key_Right);
         QCOMPARE(bookcase->property("currentIndex").toInt(), 2);
 
-        // The bookcase has the whole window until a calibre library is known;
-        // then the switch is there from the start, above the books.
+        // The bookcase has the whole window, with no switch, until calibre's
+        // books have been shown, even with a library known.
         auto *sides = window->findChild<QQuickItem *>("librarySwitch");
         QVERIFY(sides && !sides->isVisible());
-        QCOMPARE(bookcase->mapToScene(QPointF(0, 0)).y(), 0.0);
         backend.setCalibreFolder(folder.path());
-        QVERIFY(sides->isVisible());
-        QTRY_VERIFY(bookcase->mapToScene(QPointF(0, 0)).y() >= sides->mapToScene(QPointF(0, sides->height())).y());
-        backend.setCalibreFolder({});
         QVERIFY(!sides->isVisible());
-        QTRY_COMPARE(bookcase->mapToScene(QPointF(0, 0)).y(), 0.0);
+        QCOMPARE(bookcase->mapToScene(QPointF(0, 0)).y(), 0.0);
+        backend.setCalibreFolder({});
         QCOMPARE(backend.calibreFolder(), QString());
 
         // Without one known, C asks for it; chosen, it's shown, as covers.
