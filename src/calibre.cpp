@@ -103,16 +103,16 @@ bool readFrom(const QSqlDatabase &database, QList<Row> *rows) {
     return !query.lastError().isValid();
 }
 
-// Whether a file the database names is in the library, links followed: a
-// database can come from anywhere, and name any file.
-bool isInside(const QString &root, const QString &folder, const QString &path) {
-    const QString real = QFileInfo(path).canonicalFilePath();
-    return real.isEmpty() ? path.startsWith(folder + '/') : real.startsWith(root + '/');
+// Whether a file the database names is in the library: a database can come
+// from anywhere, and name any file. A link in the library is followed, as an
+// author's folder may be kept on another disk.
+bool isInside(const QString &folder, const QString &cleanPath) {
+    return cleanPath.startsWith(folder + '/');
 }
 
 // The books' files and covers as they are on the disk.
 QList<Calibre::Item> lookAt(const QList<Row> &rows, const QString &given) {
-    const QString folder = QDir::cleanPath(given), root = QFileInfo(folder).canonicalFilePath();
+    const QString folder = QDir::cleanPath(given);
     QList<Calibre::Item> items;
     items.reserve(rows.size());
     for (const Row &row : rows) {
@@ -120,7 +120,7 @@ QList<Calibre::Item> lookAt(const QList<Row> &rows, const QString &given) {
         const QString directory = folder + '/' + row.directory + '/';
         for (const QString &name : row.names) {
             const QString path = QDir::cleanPath(directory + name);
-            if (!isInside(root, folder, path))
+            if (!isInside(folder, path))
                 continue;
             if (item.path.isEmpty())
                 item.path = path;
@@ -133,7 +133,7 @@ QList<Calibre::Item> lookAt(const QList<Row> &rows, const QString &given) {
             item.path = item.files.first();
         item.exists = !item.files.isEmpty();
         item.size = QFileInfo(item.path).size();
-        if (const QString cover = QDir::cleanPath(directory + "cover.jpg"); row.hasCover && isInside(root, folder, cover)) {
+        if (const QString cover = QDir::cleanPath(directory + "cover.jpg"); row.hasCover && isInside(folder, cover)) {
             const QSize size = QImageReader(cover).size();
             if (size.isValid() && size.height() > 0) {
                 item.cover = cover;
