@@ -14,6 +14,14 @@
     "one": "%Ln book",
     "other": "%Ln books"
   },
+  "%Ln chosen. C copies them, Esc lets go.": {
+    "one": "%Ln chosen. C copies it, Esc lets go.",
+    "other": "%Ln chosen. C copies them, Esc lets go."
+  },
+  "%Ln copied as Markdown": {
+    "one": "%Ln copied as Markdown",
+    "other": "%Ln copied as Markdown"
+  },
   "%Ln chapters": {
     "one": "%Ln chapter",
     "other": "%Ln chapters"
@@ -98,7 +106,8 @@
   "Highlighted": "Highlighted",
   "Highlights": "Highlights",
   "In order of: %1": "In order of: %1",
-  "In the notebook: copy it all as Markdown": "In the notebook: copy it all as Markdown",
+  "In the notebook: choose marks to copy; Ctrl+A for all": "In the notebook: choose marks to copy; Ctrl+A for all",
+  "In the notebook: copy as Markdown, those chosen or all": "In the notebook: copy as Markdown, those chosen or all",
   "Its highlights, notes and bookmarks go with it.": "Its highlights, notes and bookmarks go with it.",
   "Justified": "Justified",
   "Keep": "Keep",

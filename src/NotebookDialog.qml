@@ -26,6 +26,44 @@ Popup {
                             : m.kind === "highlight"))
     readonly property var currentMark: marks[noteList.currentIndex]
     function toggle() { visible ? close() : open() }
+    // The rows chosen to copy, each by its kind and number; with none, C copies them all.
+    property var chosen: []
+    // The row a run of them is chosen from, with Shift.
+    property int chosenFrom: -1
+    function keyOf(mark) { return mark.kind + ":" + mark.index }
+    function isChosen(mark) { return chosen.indexOf(keyOf(mark)) >= 0 }
+    function clearChosen() {
+        chosen = []
+        chosenFrom = -1
+    }
+    function toggleChosen(row) {
+        const mark = marks[row]
+        if (!mark)
+            return
+        const key = keyOf(mark)
+        chosen = isChosen(mark) ? chosen.filter(k => k !== key) : chosen.concat([key])
+        chosenFrom = row
+        noteList.currentIndex = row
+    }
+    // Every row from where choosing began to this one, in place of what was chosen.
+    function chooseThrough(row) {
+        if (row < 0 || row >= marks.length)
+            return
+        if (chosenFrom < 0 || chosenFrom >= marks.length)
+            chosenFrom = Math.max(0, noteList.currentIndex)
+        const first = Math.min(chosenFrom, row), last = Math.max(chosenFrom, row)
+        chosen = marks.slice(first, last + 1).map(keyOf)
+        noteList.currentIndex = row
+    }
+    function chooseAll() {
+        chosen = marks.map(keyOf)
+        chosenFrom = 0
+    }
+    function copy() {
+        const picked = marks.filter(isChosen)
+        backend.copyNotes(picked)
+        win.say(picked.length > 0 ? qsTr("%Ln copied as Markdown", "", picked.length) : qsTr("Copied as Markdown"))
+    }
     anchors.centerIn: Overlay.overlay
     // Wider than the contents, for the words of a highlight and its
     // note; as tall as what it lists, up to most of the window. It grows
@@ -43,10 +81,19 @@ Popup {
     exit: Transition {}
     onAboutToShow: {
         tallest = implicitHeight
+        clearChosen()
         noteList.currentIndex = 0
         noteList.forceActiveFocus()
     }
-    onFilterChanged: noteList.currentIndex = 0
+    onFilterChanged: {
+        clearChosen()
+        noteList.currentIndex = 0
+    }
+    // A removal or its undo renumbers the marks, so what was chosen is let go.
+    Connections {
+        target: backend
+        function onNotebookChanged() { notebook.clearChosen() }
+    }
     onClosed: {
         backend.clearRemovals()
         win.giveKeysBack()
@@ -88,7 +135,8 @@ Popup {
     ColumnLayout {
         anchors.fill: parent
         spacing: 12
-        Keys.onEscapePressed: notebook.close()
+        // Escape lets go of the rows chosen first, then puts the notebook away.
+        Keys.onEscapePressed: notebook.chosen.length > 0 ? notebook.clearChosen() : notebook.close()
         Shortcut { sequence: "Ctrl+N"; enabled: notebook.opened; onActivated: notebook.close() }
         Shortcut { sequences: [StandardKey.Undo]; enabled: notebook.opened && backend.canUndoRemoval; onActivated: notebook.undo() }
         LayoutMirroring.enabled: win.rightToLeft
@@ -167,11 +215,23 @@ Popup {
             Keys.onDeletePressed: event => { if (!event.isAutoRepeat) notebook.removeCurrent() }
             Keys.onTabPressed: notebook.nextFilter()
             Keys.onPressed: event => {
-                if (win.moveList(noteList, event)) {
+                const shift = event.modifiers & Qt.ShiftModifier, ctrl = event.modifiers & Qt.ControlModifier
+                if (shift && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                    // Shift and an arrow choose on from the row the keys are on.
+                    if (notebook.chosenFrom < 0)
+                        notebook.chosenFrom = currentIndex
+                    notebook.chooseThrough(currentIndex + (event.key === Qt.Key_Down ? 1 : -1))
                     event.accepted = true
-                } else if (event.key === Qt.Key_C && !(event.modifiers & Qt.ControlModifier)) {
-                    backend.copyNotes()
-                    win.say(qsTr("Copied as Markdown"))
+                } else if (win.moveList(noteList, event)) {
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Space) {
+                    notebook.toggleChosen(currentIndex)
+                    event.accepted = true
+                } else if (event.key === Qt.Key_A && ctrl) {
+                    notebook.chooseAll()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_C && !ctrl) {
+                    notebook.copy()
                     event.accepted = true
                 }
             }
@@ -182,13 +242,17 @@ Popup {
                 required property var modelData
                 readonly property bool bookmark: modelData.kind === "bookmark"
                 readonly property bool lit: (ListView.isCurrentItem && noteList.activeFocus) || notePointer.hovered
+                readonly property bool picked: notebook.chosen.indexOf(notebook.keyOf(modelData)) >= 0
                 readonly property color secondary: lit ? win.selectionInk : win.muted
                 width: ListView.view.width
                 height: highlightColumn.implicitHeight + 16
                 radius: Math.min(4, theme.radius)
-                color: lit ? theme.colors.selection : "transparent"
+                color: lit ? theme.colors.selection : picked ? Qt.alpha(theme.accent, 0.14) : "transparent"
+                // A row chosen to copy is ringed in the accent, under the pointer or not.
+                border.width: picked ? 1 : 0
+                border.color: lit ? win.selectedAccent : win.accentInk
                 Accessible.role: Accessible.ListItem
-                Accessible.selected: ListView.isCurrentItem
+                Accessible.selected: picked
                 Accessible.name: (noteRow.bookmark ? qsTr("Bookmark: %1").arg(noteRow.modelData.text) : noteRow.modelData.text)
                                  + (noteRow.modelData.note ? ". " + qsTr("Note: %1").arg(noteRow.modelData.note) : "")
                 Accessible.onPressAction: notebook.choose(noteRow.index)
@@ -276,7 +340,15 @@ Popup {
                 }
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: notebook.choose(noteRow.index)
+                    // A click goes there; with Ctrl it chooses the row to copy, with Shift every row up to it.
+                    onClicked: mouse => {
+                        if (mouse.modifiers & Qt.ShiftModifier)
+                            notebook.chooseThrough(noteRow.index)
+                        else if (mouse.modifiers & Qt.ControlModifier)
+                            notebook.toggleChosen(noteRow.index)
+                        else
+                            notebook.choose(noteRow.index)
+                    }
                 }
             }
         }
@@ -284,11 +356,22 @@ Popup {
             Layout.fillHeight: true
             visible: !noteList.visible
         }
-        // Del removes the mark chosen; only the way to take that back is shown.
+        // Del removes the mark the keys are on; only the way to take that back
+        // is shown, and how many rows are chosen to copy.
         RowLayout {
             Layout.fillWidth: true
-            visible: backend.canUndoRemoval
-            Item { Layout.fillWidth: true }
+            visible: backend.canUndoRemoval || notebook.chosen.length > 0
+            Label {
+                objectName: "notebookChosen"
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                visible: notebook.chosen.length > 0
+                text: qsTr("%Ln chosen. C copies them, Esc lets go.", "", notebook.chosen.length)
+                color: win.muted
+                font.pixelSize: Math.round(win.uiSize * 6 / 7)
+                elide: Text.ElideRight
+            }
+            Item { Layout.fillWidth: true; visible: notebook.chosen.length === 0 }
             Button {
                 objectName: "undoRemoval"
                 visible: backend.canUndoRemoval

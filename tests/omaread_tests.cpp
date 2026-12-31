@@ -4121,6 +4121,69 @@ private slots:
         QCOMPARE(backend.bookmarks(), bookmarks);
         QVERIFY(!backend.canUndoRemoval());
         QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!notebook->property("visible").toBool());
+        // Rows can be chosen, and C then copies those alone: Space takes the
+        // row the keys are on, Shift and an arrow the next one with it.
+        QCOMPARE(backend.addHighlight(13, 18, "stays", "green"), 1);
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(notebook->property("opened").toBool());
+        QCOMPARE(notebook->property("marks").toList().size(), 3);
+        auto *clipboard = QGuiApplication::clipboard();
+        QTest::keyClick(window, Qt::Key_C);
+        QVERIFY(clipboard->text().contains("*Bookmark*") && clipboard->text().contains("> passage")
+                && clipboard->text().contains("> stays"));
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(notebook->property("chosen").toList().size(), 1);
+        auto *chosen = item(window->contentItem(), "notebookChosen");
+        QVERIFY(chosen);
+        QTRY_VERIFY(chosen->isVisible());
+        QTest::keyClick(window, Qt::Key_C);
+        QVERIFY(clipboard->text().startsWith("# "));
+        QVERIFY(clipboard->text().contains("> passage\n\nKeep these words\n"));
+        QVERIFY(!clipboard->text().contains("*Bookmark*") && !clipboard->text().contains("> stays"));
+        QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+        QCOMPARE(notebook->property("chosen").toList().size(), 2);
+        QTest::keyClick(window, Qt::Key_C);
+        QVERIFY(clipboard->text().contains("> passage") && clipboard->text().contains("> stays"));
+        QVERIFY(!clipboard->text().contains("*Bookmark*"));
+        // Ctrl and a click adds a row or takes it out, Shift and a click
+        // takes every row up to it, and neither goes to the mark.
+        auto *list = item(window->contentItem(), "notebookList");
+        QVERIFY(list);
+        const auto rowAt = [&](int row) {
+            QQuickItem *at = nullptr;
+            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, at), Q_ARG(int, row));
+            return at->mapToScene(at->boundingRect().center()).toPoint();
+        };
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, rowAt(1));
+        QCOMPARE(notebook->property("chosen").toList().size(), 1);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, rowAt(0));
+        QTest::keyClick(window, Qt::Key_C);
+        QVERIFY(clipboard->text().contains("*Bookmark*") && clipboard->text().contains("> stays"));
+        QVERIFY(!clipboard->text().contains("> passage"));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, rowAt(2));
+        QCOMPARE(notebook->property("chosen").toList().size(), 3);
+        QVERIFY(notebook->property("opened").toBool());
+        // Another filter, or a removal, lets go of them; so does Escape,
+        // before it puts the notebook away.
+        QTest::keyClick(window, Qt::Key_Tab);
+        QVERIFY(notebook->property("chosen").toList().isEmpty());
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QCOMPARE(notebook->property("chosen").toList().size(), 2);
+        QTest::keyClick(window, Qt::Key_Delete);
+        QVERIFY(notebook->property("chosen").toList().isEmpty());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(backend.highlights().size(), 2);
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(notebook->property("chosen").toList().size(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(notebook->property("chosen").toList().isEmpty());
+        QVERIFY(notebook->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!notebook->property("visible").toBool());
+        backend.removeHighlight(1);
+        backend.clearRemovals();
         backend.save();
         Backend again(state.path(), &picker);
         again.openFile(path);

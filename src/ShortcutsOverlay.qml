@@ -40,7 +40,8 @@ Popup {
             { keys: "Ctrl+C", action: qsTr("Copy the selected words") },
             { keys: "Delete", action: qsTr("Remove the selected mark, or just the note in Notes") },
             { keys: "Ctrl+Z", action: qsTr("Undo a removal in the notebook") },
-            { keys: "C", action: qsTr("In the notebook: copy it all as Markdown") } ] },
+            { keys: "Space  Shift+↑ ↓", action: qsTr("In the notebook: choose marks to copy; Ctrl+A for all") },
+            { keys: "C", action: qsTr("In the notebook: copy as Markdown, those chosen or all") } ] },
         { title: qsTr("Comics and PDFs"), keys: [
             { keys: "W  I", action: qsTr("Fit to the width, tint like the theme") },
             { keys: "C", action: qsTr("Trim the white margins of a PDF's or comic's pages") },
