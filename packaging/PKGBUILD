@@ -4,7 +4,7 @@
 
 pkgname=omaread-calibre
 _base=0.2.2
-_release=1
+_release=2
 pkgver=$_base.calibre$_release
 pkgrel=1
 pkgdesc="Book reader for Omarchy, with your Calibre library: EPUBs, comics and PDFs"

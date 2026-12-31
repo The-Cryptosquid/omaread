@@ -43,7 +43,7 @@ These steps install this fork, with the Calibre library, on [Omarchy](https://om
    sudo pacman -U omaread-calibre-x86_64.pkg.tar.zst
    ```
 
-4. **Open Omaread** from the app launcher. If you use Calibre, click **Calibre** in the top-right corner to see its books.
+4. **Open Omaread** from the app launcher. If you use Calibre, press `C`, or right-click and choose **Calibre library**, to see its books. After the first time, there's a Library | Calibre switch in the top-right corner too.
 
 **To update,** do the same again: it doesn't update by itself. New versions are on the [Releases page](https://github.com/The-Cryptosquid/omaread/releases). Your library, places and notes are kept.
 
