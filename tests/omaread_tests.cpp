@@ -6202,12 +6202,19 @@ private slots:
             QCOMPARE(book.value("marks").toInt(), 3);
         };
         {
+            // Its database out of reach until the book is open, as it's read
+            // at the start when a book of its is missing.
+            const QString database = folder.filePath("metadata.db"), away = folder.filePath("away.db");
+            QVERIFY(QFile::rename(database, away));
             Backend backend(state.path(), &picker);
+            backend.readCalibre();
+            QTRY_VERIFY(backend.calibreFailed() && !backend.calibreLoading());
             backend.openFile(moved);
             QTRY_VERIFY(backend.isOpen());
             QVERIFY(backend.addHighlight(0, 3, "The", "yellow") >= 0);
             backend.setHighlightNote(0, "New");
             QVERIFY(backend.addHighlight(4, 9, "first", "blue") >= 0);
+            QVERIFY(QFile::rename(away, database));
             // Left as it is while it's being read.
             backend.readCalibre();
             QTRY_COMPARE(backend.calibreBooks().size(), 3);
